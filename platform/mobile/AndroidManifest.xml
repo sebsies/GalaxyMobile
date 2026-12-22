@@ -30,18 +30,20 @@
         android:extractNativeLibs="true"
         android:largeHeap="true"
         android:allowAudioPlaybackCapture="true"
-        android:allowBackup="false">
+        android:enableOnBackInvokedCallback="false"
         android:allowBackup="false">
 
         <activity
             android:name="android.app.NativeActivity"
             android:exported="true"
             android:excludeFromRecents="false"
+            android:alwaysRetainTaskState="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"
+            android:enableOnBackInvokedCallback="false"
             android:theme="@style/Theme.GalaxyGame"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode">
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|fontScale|uiMode|screenSize|smallestScreenSize|layoutDirection|density|colorMode">
             <meta-data android:name="android.app.lib_name" android:value="main" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

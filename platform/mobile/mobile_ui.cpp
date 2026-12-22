@@ -673,6 +673,39 @@ void UIOverlay::openSettings() {
     mDirty = true;
 }
 
+bool UIOverlay::handleBackButton() {
+    if (mEditLayoutMode) {
+        mEditLayoutMode = false;
+        mDraggingCluster = 0;
+        if (!mSavePath.empty()) {
+            mSettings.save(mSavePath);
+        }
+        port_play_ui_se(PORT_UI_SE_CANCEL);
+        mDirty = true;
+        return true;
+    }
+    if (mSettingsOpen) {
+        if (mWarpMenuOpen) {
+            mWarpMenuOpen = false;
+            port_play_ui_se(PORT_UI_SE_CANCEL);
+            mDirty = true;
+            return true;
+        }
+        if (mInstallerMode != 0) {
+            mInstallerMode = 0;
+            mDrawerScrollY = 0.0f;
+            mDrawerScrollTarget = 0.0f;
+            mLastStatusProbeNs = 0;
+            port_play_ui_se(PORT_UI_SE_CANCEL);
+            mDirty = true;
+            return true;
+        }
+        closeSettings(true);
+        return true;
+    }
+    return false;
+}
+
 bool UIOverlay::isInDirectMenuMode() const {
     PortGameHudInfo hud{};
     port_game_get_hud_info(&hud);

@@ -49,6 +49,7 @@ struct MobileApp {
     EGLConfig config = nullptr;
 
     bool windowReady = false;
+    bool appPaused = false;
     bool eglReady = false;
     int screenWidth = 0;
     int screenHeight = 0;
@@ -977,13 +978,13 @@ int32_t onInput(android_app* app, AInputEvent* event) {
             else a->gamepadKeyButtons &= ~0x0002;
             break;
         case AKEYCODE_BACK:
-            if (mobile_ui::get().isSettingsOpen()) {
-                if (down) {
-                    mobile_ui::get().closeSettings();
+            // Never let the Android Back button or edge gesture finish/exit the game activity.
+            if (down && AKeyEvent_getRepeatCount(event) == 0) {
+                if (mobile_ui::get().handleBackButton()) {
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 }
-                return 1;
             }
-            return 0;
+            return 1;
         default:
             return 0;
         }
@@ -1005,6 +1006,29 @@ int32_t onInput(android_app* app, AInputEvent* event) {
     return 0;
 }
 
+void syncPausedState(MobileApp& a) {
+    bool shouldPause = a.appPaused || !a.windowReady;
+    port_set_paused(shouldPause ? 1 : 0);
+    port_audio_set_paused(shouldPause ? 1 : 0);
+}
+
+void clearHeldInputs(MobileApp& a) {
+    a.touchPad.buttons = 0;
+    a.touchPad.stickX = 0.0f;
+    a.touchPad.stickY = 0.0f;
+    a.gamepadKeyButtons = 0;
+    a.gamepadAxisButtons = 0;
+    a.gamepadCameraPulsedButtons = 0;
+    a.gamepadStickX = 0.0f;
+    a.gamepadStickY = 0.0f;
+    a.gamepadRightStickX = 0.0f;
+    a.gamepadRightStickY = 0.0f;
+    a.camRepeatLeft = 0;
+    a.camRepeatRight = 0;
+    syncMergedPad(a);
+    port_input_set(0, &a.pad);
+}
+
 void onAppCmd(android_app* app, int32_t cmd) {
     MobileApp* a = (MobileApp*)app->userData;
     if (!a) return;
@@ -1012,14 +1036,20 @@ void onAppCmd(android_app* app, int32_t cmd) {
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
         LOGI("APP_CMD_INIT_WINDOW");
+        if (a->surface != EGL_NO_SURFACE) {
+            destroySurface(*a);
+        }
         port_set_camera_cutout(mobile_ui::get().settings().showCameraCutout ? 1 : 0);
         initEgl(*a);
         createSurface(*a);
+        syncPausedState(*a);
         break;
     case APP_CMD_TERM_WINDOW:
         LOGI("APP_CMD_TERM_WINDOW");
         setTiltSensorEnabled(*a, false);
+        mobile_haptics::updateRumble(0.0f);
         destroySurface(*a);
+        syncPausedState(*a);
         break;
     case APP_CMD_WINDOW_RESIZED:
     case APP_CMD_CONFIG_CHANGED:
@@ -1033,13 +1063,13 @@ void onAppCmd(android_app* app, int32_t cmd) {
             if (winW > 0 && winH > 0 && (winW != a->screenWidth || winH != a->screenHeight)) {
                 destroySurface(*a);
                 createSurface(*a);
+                syncPausedState(*a);
             }
         }
         break;
     case APP_CMD_RESUME:
         LOGI("APP_CMD_RESUME");
-        port_set_paused(0);
-        port_audio_set_paused(0);
+        a->appPaused = false;
         mobile_ui::get().invalidateStatusCache();
         if (!a->dataRoot.empty()) {
             port_mods_set_root(a->dataRoot.c_str());
@@ -1054,15 +1084,26 @@ void onAppCmd(android_app* app, int32_t cmd) {
             std::string ext = (a->android && a->android->activity && a->android->activity->externalDataPath) ? a->android->activity->externalDataPath : "/sdcard/Android/data/com.galaxy.mobile/files";
             a->dataRoot = findGameData(ext);
         }
+        syncPausedState(*a);
         break;
     case APP_CMD_PAUSE:
-        LOGI("APP_CMD_PAUSE");
+    case APP_CMD_STOP:
+        LOGI("%s", (cmd == APP_CMD_STOP) ? "APP_CMD_STOP" : "APP_CMD_PAUSE");
+        a->appPaused = true;
         setTiltSensorEnabled(*a, false);
-        port_set_paused(1);
-        port_audio_set_paused(1);
+        mobile_haptics::updateRumble(0.0f);
+        clearHeldInputs(*a);
+        syncPausedState(*a);
+        break;
+    case APP_CMD_LOW_MEMORY:
+        LOGI("APP_CMD_LOW_MEMORY");
         break;
     case APP_CMD_DESTROY:
         LOGI("APP_CMD_DESTROY");
+        a->appPaused = true;
+        port_set_paused(1);
+        port_audio_set_paused(1);
+        mobile_haptics::updateRumble(0.0f);
         destroyTiltSensor(*a);
         destroySurface(*a);
         break;
@@ -1170,7 +1211,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
         int events;
         int sensorDrains = 0;
         android_poll_source* source = nullptr;
-        int timeout = (a.windowReady) ? nextPollTimeoutMs : 50;
+        int timeout = (a.windowReady && !a.appPaused) ? nextPollTimeoutMs : 50;
         nextPollTimeoutMs = 0;
 
         while ((ident = ALooper_pollOnce(timeout, nullptr, &events, (void**)&source)) >= 0) {
@@ -1189,7 +1230,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             timeout = 0;
         }
 
-        if (!a.windowReady) {
+        if (!a.windowReady || a.appPaused) {
             continue;
         }
 

@@ -83,6 +83,7 @@ public:
     bool isSettingsOpen() const { return mSettingsOpen || mDrawerAnim > 0.01f; }
     void closeSettings(bool playCloseSe = true);
     void openSettings();
+    bool handleBackButton();
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
     void setFps(float fps);
