@@ -73,7 +73,27 @@ extern "C" void port_input_discard_unpause_request(void) { sUnpauseRequestAt.sto
 static std::mutex sHudMutex;
 static PortGameHudInfo sHudInfo = {};
 static std::atomic<int> sPauseMenuSelecting{0};
+static std::atomic<int> sPointerMode{-1};
 static std::atomic<int> sReturnActionReq{0};
+
+static int isInteractiveMenuPointerMode(int mode) {
+    switch (mode) {
+    case 0:  // HomeButton
+    case 1:  // ErrorWindow
+    case 2:  // SaveLoad
+    case 4:  // Title
+    case 5:  // FileSelect
+    case 6:  // ScenarioSelectScene
+    case 7:  // PauseMenu
+    case 8:  // ChooseYesNo
+    case 9:  // PictureBook
+    case 16: // SphereSelectorOnReaction (Dome / Galaxy Map)
+    case 17: // SphereSelectorFinger (Dome / Galaxy Map)
+        return 1;
+    default:
+        return 0;
+    }
+}
 
 extern "C" void port_game_update_hud_info(int inGame, int isObservatory, int stars, int coins, int starPieces, int lives, const char* stageName) {
     std::lock_guard<std::mutex> lk(sHudMutex);
@@ -102,11 +122,24 @@ extern "C" int port_game_is_pause_menu_open(void) {
     return sPauseMenuSelecting.load(std::memory_order_relaxed);
 }
 
+extern "C" void port_game_set_pointer_mode(int mode) {
+    sPointerMode.store(mode, std::memory_order_relaxed);
+}
+
+extern "C" int port_game_get_pointer_mode(void) {
+    return sPointerMode.load(std::memory_order_relaxed);
+}
+
 extern "C" void port_game_get_hud_info(PortGameHudInfo* outInfo) {
     if (!outInfo) return;
     std::lock_guard<std::mutex> lk(sHudMutex);
     *outInfo = sHudInfo;
-    outInfo->pauseMenuSelecting = sPauseMenuSelecting.load(std::memory_order_relaxed);
+    int pauseSel = sPauseMenuSelecting.load(std::memory_order_relaxed);
+    int ptrMode = sPointerMode.load(std::memory_order_relaxed);
+    outInfo->pauseMenuSelecting = pauseSel;
+    outInfo->pointerMode = ptrMode;
+    outInfo->onTitleScreen = (ptrMode == 4) ? 1 : 0;
+    outInfo->inMenuMode = (pauseSel || isInteractiveMenuPointerMode(ptrMode)) ? 1 : 0;
 }
 
 extern "C" void port_game_request_return_action(int action) {

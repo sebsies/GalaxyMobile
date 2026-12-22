@@ -26,6 +26,7 @@
 
 #include "gx/gl_renderer.h"
 #include "mobile_ui.h"
+#include "smg_ui_assets.h"
 #include "mobile_haptics.h"
 #include "port/input.h"
 #include "port/port.h"
@@ -1152,6 +1153,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
     a.dataRoot = findGameData(ext);
     if (!a.dataRoot.empty()) {
         port_mods_set_root(a.dataRoot.c_str());
+        smg_ui::AssetPack::get().setDataRoot(a.dataRoot);
     } else {
         port_mods_set_root("/sdcard/GalaxyData");
     }
@@ -1209,6 +1211,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             }
             if (!a.dataRoot.empty()) {
                 LOGI("Booting game from: %s", a.dataRoot.c_str());
+                smg_ui::AssetPack::get().setDataRoot(a.dataRoot);
                 a.gameBooted = true;
                 mobile_ui::get().closeSettings();
                 port_boot(a.dataRoot.c_str(), a.saveRoot.c_str());
@@ -1273,6 +1276,9 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             }
             a.gamepadCameraPulsedButtons = pulsed;
         }
+
+        // Advance direct-tap menu clicks (hover dwell -> A/B pulse -> release)
+        mobile_ui::get().tickMenuTouch(a.touchPad, a.screenWidth, a.screenHeight);
 
         // Move Star Pointer smoothly from Right Joystick when enabled
         updateRightStickPointer(a, nowLoopNs);

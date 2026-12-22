@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "xr/ui_font.h"
+#include "smg_ui_assets.h"
 #include "port/port.h"
 #include "mobile_haptics.h"
 
@@ -239,6 +240,7 @@ in vec4 vColor;
 in vec4 vParams;
 
 uniform sampler2D uFontTex;
+uniform vec3 uTevBlack;
 
 out vec4 FragColor;
 
@@ -367,6 +369,25 @@ void main() {
         float fw = fwidth(d);
         if (fw < 0.001) fw = 0.005;
         alpha = smoothstep(0.0, -fw, d);
+    } else if (mode > 9.5 && mode < 10.5) {
+        // Mode 10: Real SMG RGBA texture (RGB5A3 icons, NumberFont, TitleLogo, B-type buttons)
+        vec4 tex = texture(uFontTex, vUv) * vColor;
+        if (tex.a <= 0.002) discard;
+        FragColor = tex;
+        return;
+    } else if (mode > 10.5 && mode < 11.5) {
+        // Mode 11: Real SMG GX TEV dual-tint IA/I texture (mix(tevBlack, vColor.rgb, t.r), t.a * vColor.a)
+        vec4 t = texture(uFontTex, vUv);
+        float a = t.a * vColor.a;
+        if (a <= 0.002) discard;
+        FragColor = vec4(mix(uTevBlack, vColor.rgb, t.r), a);
+        return;
+    } else if (mode > 11.5 && mode < 12.5) {
+        // Mode 12: Real SMG alpha-only tinted texture (MessageFont26 I4, BackArrow I4)
+        float a = texture(uFontTex, vUv).a * vColor.a;
+        if (a <= 0.002) discard;
+        FragColor = vec4(vColor.rgb, a);
+        return;
     } else {
         // Mode 0: Rounded rectangle with exact aspect ratio
         if (param > 0.0) {
@@ -561,8 +582,20 @@ bool UIOverlay::needsRedraw() {
     if (mSettingsOpen && mInstallerMode != 0) {
         return true;
     }
-    if (port_game_is_pause_menu_open() != 0) {
+    if (mMenuClickEndNs != 0) {
         return true;
+    }
+    {
+        PortGameHudInfo hud{};
+        port_game_get_hud_info(&hud);
+        int curState = (hud.pauseMenuSelecting ? 4 : 0) | (hud.onTitleScreen ? 2 : 0) | (hud.inMenuMode ? 1 : 0);
+        if (curState != mLastMenuMode) {
+            mLastMenuMode = curState;
+            return true;
+        }
+        if (hud.pauseMenuSelecting != 0 || hud.onTitleScreen != 0) {
+            return true;
+        }
     }
     if (fabsf(mTabIndicatorY - mTabTargetY) > 0.5f || fabsf(mTabIndicatorH - mTabTargetH) > 0.5f) {
         return true;
@@ -621,6 +654,10 @@ void UIOverlay::openSettings() {
             mOpenedFromPauseMenu = true;
             mRequestedPauseOnOpen = false;
             port_play_ui_se(PORT_UI_SE_WINDOW_OPEN);
+        } else if (hud.onTitleScreen || hud.inMenuMode) {
+            mOpenedFromPauseMenu = false;
+            mRequestedPauseOnOpen = false;
+            port_play_ui_se(PORT_UI_SE_OPEN);
         } else if (hud.inGame) {
             mOpenedFromPauseMenu = false;
             mRequestedPauseOnOpen = true;
@@ -634,6 +671,72 @@ void UIOverlay::openSettings() {
     mSettingsOpen = true;
     mLastStatusProbeNs = 0;
     mDirty = true;
+}
+
+bool UIOverlay::isInDirectMenuMode() const {
+    PortGameHudInfo hud{};
+    port_game_get_hud_info(&hud);
+    return (hud.inMenuMode != 0 || hud.onTitleScreen != 0 || hud.pauseMenuSelecting != 0);
+}
+
+void UIOverlay::tickMenuTouch(PortPadState& pad, int screenW, int screenH) {
+    (void)screenW;
+    (void)screenH;
+    int64_t now = monotonicNowNs();
+    if (mSettingsOpen || mDrawerAnim > 0.05f) {
+        mMenuTouchActive = false;
+        mMenuPendingClick = false;
+        mMenuTouchPointerId = -1;
+        mMenuClickStartNs = 0;
+        mMenuClickEndNs = 0;
+        mMenuClickMask = 0;
+        mBtnBackPressed = false;
+        mBtnWarpPressed = false;
+        return;
+    }
+
+    PortGameHudInfo hud{};
+    port_game_get_hud_info(&hud);
+    bool inMenu = (hud.inMenuMode != 0 || hud.onTitleScreen != 0 || hud.pauseMenuSelecting != 0);
+    if (!inMenu) {
+        if (mMenuClickEndNs != 0 || mMenuTouchActive) {
+            mMenuTouchActive = false;
+            mMenuPendingClick = false;
+            mMenuTouchPointerId = -1;
+            mMenuClickStartNs = 0;
+            mMenuClickEndNs = 0;
+            mMenuClickMask = 0;
+            mBtnBackPressed = false;
+            mBtnWarpPressed = false;
+            pad.buttons &= ~(0x0800u | 0x0400u);
+        }
+        return;
+    }
+
+    // Keep pointer anchored cleanly at the last tapped menu coordinate and pulse A/B automatically
+    pad.connected = 1;
+    pad.stickX = 0.0f;
+    pad.stickY = 0.0f;
+    pad.pointerValid = 1;
+    pad.pointerX = mPointerX;
+    pad.pointerY = mPointerY;
+    pad.pointerDist = 2.0f;
+
+    if (mMenuClickEndNs != 0) {
+        if (now >= mMenuClickEndNs) {
+            pad.buttons &= ~mMenuClickMask;
+            mMenuClickStartNs = 0;
+            mMenuClickEndNs = 0;
+            mMenuClickMask = 0;
+            mBtnBackPressed = false;
+        } else if (now >= mMenuClickStartNs) {
+            pad.buttons |= mMenuClickMask;
+        } else {
+            // Hover dwell window: let ButtonPaneController enter Pointing state first!
+            pad.buttons &= ~mMenuClickMask;
+        }
+        mDirty = true;
+    }
 }
 
 void UIOverlay::openInstallerView(int mode) {
@@ -720,6 +823,7 @@ bool UIOverlay::init() {
     }
 
     mProjLoc = glGetUniformLocation(mProg, "uProj");
+    mTevBlackLoc = glGetUniformLocation(mProg, "uTevBlack");
     GLint fontLoc = glGetUniformLocation(mProg, "uFontTex");
     if (fontLoc >= 0) {
         glUseProgram(mProg);
@@ -840,61 +944,205 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     float tabH = 48.0f * baseDpi;
     float tabY = 22.0f * baseDpi;
 
-    // Check Settings Tab tap OR floating PauseMenu pills (when menu is closed)
+    // Settings buttons belong strictly on Title Screen & Pause Menu (NEVER floating during active gameplay!)
     if (!mSettingsOpen && mDrawerAnim < 0.15f) {
-        if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-            float px = AMotionEvent_getX(event, pointerIndex);
-            float py = AMotionEvent_getY(event, pointerIndex);
+        PortGameHudInfo hud{};
+        port_game_get_hud_info(&hud);
+        int64_t now = monotonicNowNs();
+        float px = AMotionEvent_getX(event, pointerIndex);
+        float py = AMotionEvent_getY(event, pointerIndex);
+        int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
 
-            PortGameHudInfo hud{};
-            port_game_get_hud_info(&hud);
-            if (hud.pauseMenuSelecting) {
-                float pH = 44.0f * uiScale;
-                float pY0 = h - pH - 22.0f * uiScale;
-                float pY1 = pY0 + pH;
+        auto mapToPointer = [&](float tx, float ty) {
+            if (vpW > 0 && vpH > 0) {
+                mPointerX = std::max(-1.0f, std::min(1.0f, ((tx - vpX) / (float)vpW) * 2.0f - 1.0f));
+                mPointerY = std::max(-1.0f, std::min(1.0f, ((ty - vpY) / (float)vpH) * 2.0f - 1.0f));
+            }
+        };
+
+        auto scheduleMenuPulse = [&](uint32_t mask, int64_t dwellNs, int64_t holdNs) {
+            mMenuClickMask = mask;
+            mMenuClickStartNs = now + dwellNs;
+            mMenuClickEndNs = mMenuClickStartNs + holdNs;
+            mDirty = true;
+        };
+
+        // 1. Title Screen: Settings button (top-right) + tap anywhere else to start!
+        if (hud.onTitleScreen) {
+            resetLiveTouchState();
+            float btnW = 166.0f * uiScale;
+            float btnH = 48.0f * uiScale;
+            float bx1 = w - 24.0f * uiScale;
+            float bx0 = bx1 - btnW;
+            float by0 = 22.0f * uiScale;
+            float by1 = by0 + btnH;
+
+            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                if (px >= bx0 - 8.0f * uiScale && px <= bx1 + 8.0f * uiScale &&
+                    py >= by0 - 8.0f * uiScale && py <= by1 + 8.0f * uiScale) {
+                    mBtnCfgPressed = true;
+                    openSettings();
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                    return true;
+                }
+                // Tap anywhere on Title Screen to start (Plus: A; Vanilla: A + B!)
+                uint32_t startMask = mPlusEdition ? 0x0800u : (0x0800u | 0x0400u);
+                scheduleMenuPulse(startMask, 0, 160000000LL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                return true;
+            } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+                mBtnCfgPressed = false;
+            }
+            return true;
+        }
+
+        // 2. Real Pause Menu: Settings (+ Galaxy Warp in Plus) at bottom + direct tap on SMG PauseMenu buttons!
+        if (hud.pauseMenuSelecting) {
+            resetLiveTouchState();
+            float pH = 48.0f * uiScale;
+            float pY0 = h - pH - 20.0f * uiScale;
+            float pY1 = pY0 + pH;
+            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
                 if (py >= pY0 - 8.0f * uiScale && py <= pY1 + 8.0f * uiScale) {
                     if (mPlusEdition) {
-                        float btnW = 166.0f * uiScale;
-                        float gap = 14.0f * uiScale;
+                        float btnW = 174.0f * uiScale;
+                        float gap = 16.0f * uiScale;
                         float x0 = w * 0.5f - btnW - gap * 0.5f;
-                        float x1 = x0 + btnW;
                         float wx0 = w * 0.5f + gap * 0.5f;
-                        float wx1 = wx0 + btnW;
-                        if (px >= x0 && px <= x1) {
+                        if (px >= x0 && px <= x0 + btnW) {
+                            mBtnCfgPressed = true;
                             openSettings();
                             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                             return true;
                         }
-                        if (px >= wx0 && px <= wx1) {
+                        if (px >= wx0 && px <= wx0 + btnW) {
+                            mBtnWarpPressed = true;
                             openSettings();
                             mWarpMenuOpen = true;
                             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                             return true;
                         }
                     } else {
-                        float btnW = 188.0f * uiScale;
+                        float btnW = 192.0f * uiScale;
                         float x0 = (w - btnW) * 0.5f;
-                        float x1 = x0 + btnW;
-                        if (px >= x0 && px <= x1) {
+                        if (px >= x0 && px <= x0 + btnW) {
+                            mBtnCfgPressed = true;
                             openSettings();
                             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                             return true;
                         }
                     }
                 }
-                // Let taps on SMG's real PauseMenu buttons pass directly to the game pointer.
-                return false;
-            }
-
-            if (px >= 0.0f && px <= tabW + 16.0f * baseDpi && py >= tabY - 8.0f * baseDpi && py <= tabY + tabH + 8.0f * baseDpi) {
-                mBtnCfgPressed = true;
-                openSettings();
-                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mapToPointer(px, py);
+                mMenuTouchActive = true;
+                mMenuPendingClick = true;
+                mMenuTouchPointerId = pid;
+                mMenuTouchStartX = px;
+                mMenuTouchStartY = py;
+                mMenuTouchDownNs = now;
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                pad.pointerDist = 2.0f;
                 return true;
             }
+            if (action == AMOTION_EVENT_ACTION_MOVE && mMenuTouchActive) {
+                mapToPointer(px, py);
+                float dx = px - mMenuTouchStartX, dy = py - mMenuTouchStartY;
+                if (dx * dx + dy * dy > (26.0f * baseDpi) * (26.0f * baseDpi)) {
+                    mMenuPendingClick = false;
+                }
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                return true;
+            }
+            if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+                mBtnCfgPressed = false;
+                mBtnWarpPressed = false;
+                if (action == AMOTION_EVENT_ACTION_UP && mMenuTouchActive && mMenuPendingClick &&
+                    (now - mMenuTouchDownNs) < 700000000LL) {
+                    int64_t elapsed = now - mMenuTouchDownNs;
+                    int64_t dwell = std::max<int64_t>(0, 50000000LL - elapsed);
+                    scheduleMenuPulse(0x0800u, dwell, 100000000LL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                mMenuTouchActive = false;
+                mMenuPendingClick = false;
+                mMenuTouchPointerId = -1;
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                return true;
+            }
+            return true;
         }
+
+        // 3. All other SMG interactive UI menus (File Select, Scenario Select, Yes/No, Galaxy Map, Picture Book, etc.):
+        // Hide virtual controls and tap directly on buttons like a native mobile game!
+        if (hud.inMenuMode) {
+            resetLiveTouchState();
+            float backW = 132.0f * uiScale;
+            float backH = 46.0f * uiScale;
+            float backX0 = 20.0f * uiScale;
+            float backY0 = h - backH - 20.0f * uiScale;
+            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                if (px >= backX0 - 6.0f * uiScale && px <= backX0 + backW + 6.0f * uiScale &&
+                    py >= backY0 - 6.0f * uiScale && py <= backY0 + backH + 6.0f * uiScale) {
+                    mBtnBackPressed = true;
+                    scheduleMenuPulse(0x0400u, 0, 110000000LL); // WPAD_BUTTON_B (Back / Cancel)
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                    return true;
+                }
+                mapToPointer(px, py);
+                mMenuTouchActive = true;
+                mMenuPendingClick = true;
+                mMenuTouchPointerId = pid;
+                mMenuTouchStartX = px;
+                mMenuTouchStartY = py;
+                mMenuTouchDownNs = now;
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                pad.pointerDist = 2.0f;
+                return true;
+            }
+            if (action == AMOTION_EVENT_ACTION_MOVE && mMenuTouchActive) {
+                mapToPointer(px, py);
+                float dx = px - mMenuTouchStartX, dy = py - mMenuTouchStartY;
+                if (dx * dx + dy * dy > (26.0f * baseDpi) * (26.0f * baseDpi)) {
+                    mMenuPendingClick = false;
+                }
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                return true;
+            }
+            if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+                if (action == AMOTION_EVENT_ACTION_UP && mMenuTouchActive && mMenuPendingClick &&
+                    (now - mMenuTouchDownNs) < 700000000LL) {
+                    int64_t elapsed = now - mMenuTouchDownNs;
+                    int64_t dwell = std::max<int64_t>(0, 50000000LL - elapsed);
+                    scheduleMenuPulse(0x0800u, dwell, 100000000LL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                mMenuTouchActive = false;
+                mMenuPendingClick = false;
+                mMenuTouchPointerId = -1;
+                pad.pointerValid = 1;
+                pad.pointerX = mPointerX;
+                pad.pointerY = mPointerY;
+                return true;
+            }
+            return true;
+        }
+        (void)tabW;
+        (void)tabH;
+        (void)tabY;
     } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
         mBtnCfgPressed = false;
+        mBtnBackPressed = false;
+        mBtnWarpPressed = false;
     }
 
     // Handle Edit Layout Mode
@@ -2114,8 +2362,28 @@ void UIOverlay::render(int screenW, int screenH) {
         mDirty = true;
     }
 
-    auto addQuad = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
-                       const Color& c, float mode, float param, float aspect = 1.0f, float extra = 0.0f) {
+    // Load real Super Mario Galaxy UI textures & fonts from cooked LayoutData/*.arc (lazy, GL thread)
+    smg_ui::AssetPack& smg = smg_ui::AssetPack::get();
+    bool hasSmgAssets = smg.ensureLoaded();
+    mBatches.clear();
+    mCurBatchTex = mFontTex;
+    mCurTevBR = 0.0f;
+    mCurTevBG = 0.0f;
+    mCurTevBB = 0.0f;
+
+    auto setBatch = [&](unsigned int tex, float br, float bg, float bb) {
+        if (mBatches.empty() || mCurBatchTex != tex ||
+            fabsf(mCurTevBR - br) > 0.002f || fabsf(mCurTevBG - bg) > 0.002f || fabsf(mCurTevBB - bb) > 0.002f) {
+            mBatches.push_back({tex, br, bg, bb, verts.size(), 0});
+            mCurBatchTex = tex;
+            mCurTevBR = br;
+            mCurTevBG = bg;
+            mCurTevBB = bb;
+        }
+    };
+
+    auto pushBatchVerts = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                              const Color& c, float mode, float param, float aspect = 1.0f, float extra = 0.0f) {
         verts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
@@ -2123,6 +2391,115 @@ void UIOverlay::render(int screenW, int screenH) {
         verts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
+        mBatches.back().vertCount += 6;
+    };
+
+    auto addQuad = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                       const Color& c, float mode, float param, float aspect = 1.0f, float extra = 0.0f) {
+        setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
+        pushBatchVerts(x0, y0, x1, y1, u0, v0, u1, v1, c, mode, param, aspect, extra);
+    };
+
+    auto drawSmgTexQuad = [&](unsigned int tex, float x0, float y0, float x1, float y1,
+                              float u0, float v0, float u1, float v1,
+                              const Color& c, float mode, const Color& tevBlack) {
+        if (!tex || x1 <= x0 || y1 <= y0) return;
+        setBatch(tex, tevBlack.r, tevBlack.g, tevBlack.b);
+        pushBatchVerts(x0, y0, x1, y1, u0, v0, u1, v1, c, mode, 0.0f);
+    };
+
+    auto drawSmgIcon = [&](smg_ui::TexId id, float cx, float cy, float sz, float alpha = 1.0f,
+                           const Color& tevBlack = rgba(0.0f, 0.0f, 0.0f, 1.0f),
+                           const Color& tint = rgba(1.0f, 1.0f, 1.0f, 1.0f)) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(id)) return false;
+        const auto& ti = smg.tex(id);
+        float maxDim = (float)std::max(ti.width, ti.height);
+        float drawW = sz * ((float)ti.width / maxDim);
+        float drawH = sz * ((float)ti.height / maxDim);
+        float mode = (ti.gxFmt == 0 || ti.gxFmt == 1) ? 12.0f : (ti.isIntensity ? 11.0f : 10.0f);
+        // Full-color RGB5A3 Nintendo textures always keep their real original colors.
+        Color c = ti.isIntensity ? Color{tint.r, tint.g, tint.b, tint.a * alpha} : Color{1.0f, 1.0f, 1.0f, alpha};
+        drawSmgTexQuad(ti.glTex, cx - drawW * 0.5f, cy - drawH * 0.5f, cx + drawW * 0.5f, cy + drawH * 0.5f,
+                       0.0f, 0.0f, 1.0f, 1.0f, c, mode, tevBlack);
+        return true;
+    };
+
+    // Authentic 6-quad mirrored SMG capsule button (exact geometry of PicLButton/PicCButton/PicRButton in pausemenu.brlyt!)
+    auto drawSmgCapsule = [&](float x0, float y0, float x1, float y1, smg_ui::TexId texId,
+                              const Color& rimTev, const Color& fillTev, float alpha, bool shadow) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(texId)) return false;
+        const auto& ti = smg.tex(texId);
+        float bw = x1 - x0;
+        float bh = y1 - y0;
+        if (bw <= 2.0f || bh <= 2.0f) return false;
+        float capW = std::min(bh * 0.5f, bw * 0.5f);
+        float midY = y0 + bh * 0.5f;
+        float mode = ti.isIntensity ? 11.0f : 10.0f;
+        auto emit6 = [&](float ox, float oy, const Color& tb, const Color& col) {
+            float lx0 = x0 + ox, lx1 = lx0 + capW;
+            float rx1 = x1 + ox, rx0 = rx1 - capW;
+            float ty0 = y0 + oy, ty1 = midY + oy, by1 = y1 + oy;
+            // Top row: left cap, center stretch (rightmost column u=0.96..1.0), right cap mirrored
+            drawSmgTexQuad(ti.glTex, lx0, ty0, lx1, ty1, 0.0f, 0.0f, 1.0f, 1.0f, col, mode, tb);
+            if (rx0 > lx1) {
+                drawSmgTexQuad(ti.glTex, lx1, ty0, rx0, ty1, 0.96f, 0.0f, 1.0f, 1.0f, col, mode, tb);
+            }
+            drawSmgTexQuad(ti.glTex, rx0, ty0, rx1, ty1, 1.0f, 0.0f, 0.0f, 1.0f, col, mode, tb);
+            // Bottom row: vertically mirrored
+            drawSmgTexQuad(ti.glTex, lx0, ty1, lx1, by1, 0.0f, 1.0f, 1.0f, 0.0f, col, mode, tb);
+            if (rx0 > lx1) {
+                drawSmgTexQuad(ti.glTex, lx1, ty1, rx0, by1, 0.96f, 1.0f, 1.0f, 0.0f, col, mode, tb);
+            }
+            drawSmgTexQuad(ti.glTex, rx0, ty1, rx1, by1, 1.0f, 1.0f, 0.0f, 0.0f, col, mode, tb);
+        };
+        if (shadow) {
+            Color sh = rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha);
+            emit6(0.0f, 3.0f * uiScale, sh, sh);
+        }
+        Color fc = {fillTev.r, fillTev.g, fillTev.b, fillTev.a * alpha};
+        emit6(0.0f, 0.0f, rimTev, fc);
+        return true;
+    };
+
+    // Authentic 9-slice 4-corner mirrored SMG dialog/card frame (SysInfoWindow.arc / FileSelect.arc!)
+    auto drawSmgWindow = [&](float x0, float y0, float x1, float y1, smg_ui::TexId texId,
+                             const Color& rimTev, const Color& fillTev, float alpha, bool shadow, float maxCornerPx) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(texId)) return false;
+        const auto& ti = smg.tex(texId);
+        float bw = x1 - x0;
+        float bh = y1 - y0;
+        if (bw <= 4.0f || bh <= 4.0f) return false;
+        float cs = std::min(maxCornerPx, std::min(bw * 0.5f, bh * 0.5f));
+        float mode = (ti.gxFmt == 0 || ti.gxFmt == 1) ? 11.0f : (ti.isIntensity ? 11.0f : 10.0f);
+        auto emit9 = [&](float ox, float oy, const Color& tb, const Color& col) {
+            float ax0 = x0 + ox, ax1 = ax0 + cs, ax3 = x1 + ox, ax2 = ax3 - cs;
+            float ay0 = y0 + oy, ay1 = ay0 + cs, ay3 = y1 + oy, ay2 = ay3 - cs;
+            // Corners (mirrored from top-left quadrant texture)
+            drawSmgTexQuad(ti.glTex, ax0, ay0, ax1, ay1, 0.0f, 0.0f, 1.0f, 1.0f, col, mode, tb);
+            drawSmgTexQuad(ti.glTex, ax2, ay0, ax3, ay1, 1.0f, 0.0f, 0.0f, 1.0f, col, mode, tb);
+            drawSmgTexQuad(ti.glTex, ax0, ay2, ax1, ay3, 0.0f, 1.0f, 1.0f, 0.0f, col, mode, tb);
+            drawSmgTexQuad(ti.glTex, ax2, ay2, ax3, ay3, 1.0f, 1.0f, 0.0f, 0.0f, col, mode, tb);
+            // Edges
+            if (ax2 > ax1) {
+                drawSmgTexQuad(ti.glTex, ax1, ay0, ax2, ay1, 0.96f, 0.0f, 1.0f, 1.0f, col, mode, tb);
+                drawSmgTexQuad(ti.glTex, ax1, ay2, ax2, ay3, 0.96f, 1.0f, 1.0f, 0.0f, col, mode, tb);
+            }
+            if (ay2 > ay1) {
+                drawSmgTexQuad(ti.glTex, ax0, ay1, ax1, ay2, 0.0f, 0.96f, 1.0f, 1.0f, col, mode, tb);
+                drawSmgTexQuad(ti.glTex, ax2, ay1, ax3, ay2, 1.0f, 0.96f, 0.0f, 1.0f, col, mode, tb);
+            }
+            // Center fill
+            if (ax2 > ax1 && ay2 > ay1) {
+                drawSmgTexQuad(ti.glTex, ax1, ay1, ax2, ay2, 0.96f, 0.96f, 1.0f, 1.0f, col, mode, tb);
+            }
+        };
+        if (shadow) {
+            Color sh = rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha * fillTev.a);
+            emit9(0.0f, 3.5f * uiScale, sh, sh);
+        }
+        Color fc = {fillTev.r, fillTev.g, fillTev.b, fillTev.a * alpha};
+        emit9(0.0f, 0.0f, rimTev, fc);
+        return true;
     };
 
     auto drawCircle = [&](float cx, float cy, float r, const Color& c) {
@@ -2149,6 +2526,7 @@ void UIOverlay::render(int screenW, int screenH) {
     };
 
     auto addGradRect = [&](float x0, float y0, float x1, float y1, const Color& topCol, const Color& botCol) {
+        setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
         verts.push_back({x0, y0, 0.0f, 0.0f, topCol.r, topCol.g, topCol.b, topCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x1, y0, 0.0f, 0.0f, topCol.r, topCol.g, topCol.b, topCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x1, y1, 0.0f, 0.0f, botCol.r, botCol.g, botCol.b, botCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
@@ -2156,19 +2534,24 @@ void UIOverlay::render(int screenW, int screenH) {
         verts.push_back({x0, y0, 0.0f, 0.0f, topCol.r, topCol.g, topCol.b, topCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x1, y1, 0.0f, 0.0f, botCol.r, botCol.g, botCol.b, botCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x0, y1, 0.0f, 0.0f, botCol.r, botCol.g, botCol.b, botCol.a, 0.0f, 0.0f, 1.0f, 0.0f});
+        mBatches.back().vertCount += 6;
     };
 
     float uiFade = std::max(0.0f, std::min(1.0f, mDrawerAnim));
 
     auto drawCard = [&](float x0, float y0, float x1, float y1, float radius, const Color& bg, const Color& border) {
-        // Authentic Wii SMG translucent plaque: soft drop shadow + crisp silver-white bevel + curved top glass sheen
+        // Real SMG 9-slice window frame (SysInfoWindow.arc/mysysinfowindow.tpl) when game data is loaded!
+        if (hasSmgAssets && drawSmgWindow(x0, y0, x1, y1, smg_ui::TEX_SYS_WINDOW, border, bg, 1.0f, true, 16.0f * uiScale)) {
+            // Subtle inner bevel highlight echoing pausemenu.brlyt PicStagebase sheen
+            if (x1 - x0 > 24.0f * uiScale && y1 - y0 > 22.0f * uiScale) {
+                drawRoundRect(x0 + 10.0f * uiScale, y0 + 2.5f * uiScale, x1 - 10.0f * uiScale, y0 + 11.0f * uiScale, 4.0f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.07f * bg.a));
+            }
+            return;
+        }
         drawRoundRect(x0 + 1.0f * uiScale, y0 + 3.5f * uiScale, x1 + 1.0f * uiScale, y1 + 3.5f * uiScale, radius, rgba(0.0f, 0.0f, 0.0f, 0.28f * uiFade));
         drawRoundRect(x0, y0, x1, y1, radius, border);
         float bw = 1.6f * uiScale;
         drawRoundRect(x0 + bw, y0 + bw, x1 - bw, y1 - bw, std::max(0.0f, radius - bw), bg);
-        if (x1 - x0 > 24.0f * uiScale && y1 - y0 > 22.0f * uiScale) {
-            drawRoundRect(x0 + 8.0f * uiScale, y0 + 3.0f * uiScale, x1 - 8.0f * uiScale, y0 + 15.0f * uiScale, 6.0f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.085f * uiFade));
-        }
     };
 
     auto drawCogwheel = [&](float cx, float cy, float r, const Color& c, float rot = 0.0f) {
@@ -2200,6 +2583,7 @@ void UIOverlay::render(int screenW, int screenH) {
     };
 
     auto drawLine = [&](float x0, float y0, float x1, float y1, float thickness, const Color& c) {
+        setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
         float dx = x1 - x0;
         float dy = y1 - y0;
         float len = sqrtf(dx * dx + dy * dy);
@@ -2215,16 +2599,27 @@ void UIOverlay::render(int screenW, int screenH) {
         verts.push_back({x0 + nx, y0 + ny, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x1 - nx, y1 - ny, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x0 - nx, y0 - ny, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+        mBatches.back().vertCount += 6;
     };
 
     auto drawTriangle = [&](float x0, float y0, float x1, float y1, float x2, float y2, const Color& c) {
+        setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
         verts.push_back({x0, y0, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x1, y1, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
         verts.push_back({x2, y2, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+        mBatches.back().vertCount += 3;
     };
 
     const ui_font::Face& face = ui_font::kFaces[0];
-    auto drawText = [&](const char* text, float x, float baseline, float sizeScale, const Color& c, int align = 0) {
+    auto measureUiText = [&](const char* text, float sizeScale) -> float {
+        if (!text || !*text) return 0.0f;
+        if (hasSmgAssets) {
+            bool big = (sizeScale >= 0.41f * uiScale);
+            smg_ui::FontId fid = (big && smg.hasFont(smg_ui::FONT_MENU)) ? smg_ui::FONT_MENU : smg_ui::FONT_MSG;
+            if (smg.hasFont(fid)) {
+                return smg.font(fid).measureText(text, sizeScale * 44.0f);
+            }
+        }
         float strW = 0.0f;
         for (const char* p = text; *p; p++) {
             char ch = *p;
@@ -2232,6 +2627,46 @@ void UIOverlay::render(int screenW, int screenH) {
                 strW += (face.glyphs[ch - 32].advance * 0.25f) * sizeScale;
             }
         }
+        return strW;
+    };
+
+    auto drawText = [&](const char* text, float x, float baseline, float sizeScale, const Color& c, int align = 0) {
+        if (!text || !*text) return;
+        if (hasSmgAssets) {
+            bool big = (sizeScale >= 0.41f * uiScale);
+            smg_ui::FontId fid = (big && smg.hasFont(smg_ui::FONT_MENU)) ? smg_ui::FONT_MENU : smg_ui::FONT_MSG;
+            if (smg.hasFont(fid)) {
+                const auto& f = smg.font(fid);
+                float pxH = sizeScale * 44.0f;
+                float s = (f.lineHeight > 0.0f) ? (pxH / f.lineHeight) : 1.0f;
+                float strW = f.measureText(text, pxH);
+                float curX = x;
+                if (align == 1) curX -= strW * 0.5f;
+                else if (align == 2) curX -= strW;
+                // MessageFont26 is I4 (mode 12 alpha-tint); MenuFont64 is IA4 (mode 11 dual-tint GX TEV)
+                float mode = (f.gxFmt == 0 || f.gxFmt == 1) ? 12.0f : (f.isIntensity ? 11.0f : 10.0f);
+                Color tb = (mode == 11.0f) ? rgba(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, c.a) : rgba(0.0f, 0.0f, 0.0f, 1.0f);
+                const char* p = text;
+                while (uint32_t cp = smg_ui::parser::nextUtf8(p)) {
+                    smg_ui::GlyphInfo g;
+                    if (!f.lookupGlyph(cp, g)) {
+                        curX += f.defaultGlyph.advance * s;
+                        continue;
+                    }
+                    if (g.sheet < f.sheetTex.size() && f.sheetTex[g.sheet] != 0 && cp != ' ') {
+                        float gx = curX + g.left * s;
+                        float gy = baseline - f.baselinePos * s;
+                        float gw = f.cellWidth * s;
+                        float gh = f.cellHeight * s;
+                        drawSmgTexQuad(f.sheetTex[g.sheet], gx, gy, gx + gw, gy + gh,
+                                       g.u0, g.v0, g.u1, g.v1, c, mode, tb);
+                    }
+                    curX += g.advance * s;
+                }
+                return;
+            }
+        }
+        float strW = measureUiText(text, sizeScale);
         float curX = x;
         if (align == 1) curX -= strW * 0.5f;      // Center
         else if (align == 2) curX -= strW;        // Right
@@ -2254,28 +2689,52 @@ void UIOverlay::render(int screenW, int screenH) {
         }
     };
 
-    auto drawStatusChip = [&](float x, float y, const char* label, const Color& chipBg, const Color& textCol, const Color& dotCol) {
-        float strW = 0.0f;
-        for (const char* p = label; *p; p++) {
-            char ch = *p;
-            if (ch >= 32 && ch < 127) strW += (face.glyphs[ch - 32].advance * 0.25f) * (0.28f * uiScale);
+    // Real SMG NumberFont (Font.arc/numberfont.brfnt) for glossy outlined numeric HUD counters
+    auto drawSmgDigits = [&](const char* digits, float x, float baseline, float pxHeight, const Color& c, int align = 0) -> bool {
+        if (!hasSmgAssets || !smg.hasFont(smg_ui::FONT_NUM) || !digits || !*digits) return false;
+        const auto& f = smg.font(smg_ui::FONT_NUM);
+        float s = (f.lineHeight > 0.0f) ? (pxHeight / f.lineHeight) : 1.0f;
+        float strW = f.measureText(digits, pxHeight);
+        float curX = x;
+        if (align == 1) curX -= strW * 0.5f;
+        else if (align == 2) curX -= strW;
+        for (const char* p = digits; *p; p++) {
+            if (*p < '0' || *p > '9') return false;
         }
+        const char* p = digits;
+        while (uint32_t cp = smg_ui::parser::nextUtf8(p)) {
+            smg_ui::GlyphInfo g;
+            if (!f.lookupGlyph(cp, g)) continue;
+            if (g.sheet < f.sheetTex.size() && f.sheetTex[g.sheet] != 0) {
+                float gx = curX + g.left * s;
+                float gy = baseline - f.baselinePos * s;
+                drawSmgTexQuad(f.sheetTex[g.sheet], gx, gy, gx + f.cellWidth * s, gy + f.cellHeight * s,
+                               g.u0, g.v0, g.u1, g.v1, c, 10.0f, rgba(0, 0, 0, 1));
+            }
+            curX += g.advance * s;
+        }
+        return true;
+    };
+
+    auto drawStatusChip = [&](float x, float y, const char* label, const Color& chipBg, const Color& textCol, const Color& dotCol) {
+        float strW = measureUiText(label, 0.28f * uiScale);
         float chipW = strW + 28.0f * uiScale;
         float chipH = 22.0f * uiScale;
-        drawRoundRect(x, y, x + chipW, y + chipH, 11.0f * uiScale, chipBg);
-        drawCircle(x + 9.0f * uiScale, y + chipH * 0.5f, 3.2f * uiScale, dotCol);
-        drawText(label, x + 16.0f * uiScale, y + 15.0f * uiScale, 0.28f * uiScale, textCol, 0);
+        if (!drawSmgCapsule(x, y, x + chipW, y + chipH, smg_ui::TEX_BTN_A, dotCol, chipBg, 1.0f, false)) {
+            drawRoundRect(x, y, x + chipW, y + chipH, 11.0f * uiScale, chipBg);
+        }
+        drawCircle(x + 9.5f * uiScale, y + chipH * 0.5f, 3.2f * uiScale, dotCol);
+        drawText(label, x + 16.5f * uiScale, y + 15.0f * uiScale, 0.28f * uiScale, textCol, 0);
     };
 
     auto drawM3Switch = [&](float x, float y, float swW, float swH, float anim) {
         float r = swH * 0.5f;
         float t = std::max(0.0f, std::min(1.0f, anim));
-        // Authentic SMG glossy Wii capsule toggle: silver-white bevel + sky-aqua active glow + pearl orb
-        drawRoundRect(x, y + 1.8f * uiScale, x + swW, y + swH + 1.8f * uiScale, r, rgba(0.0f, 0.0f, 0.0f, 0.25f * uiFade));
-        Color trackOffBg = rgba(0.20f, 0.23f, 0.29f, 0.88f * uiFade);
-        Color trackOffBorder = rgba(0.86f, 0.90f, 0.96f, 0.56f * uiFade);
-        Color trackOnBg = rgba(0.10f, 0.52f, 0.96f, 0.98f * uiFade);
-        Color trackOnBorder = rgba(0.88f, 0.96f, 1.00f, 0.96f * uiFade);
+        // Real SMG button capsule track + pearl orb
+        Color trackOffBg = rgba(0.18f, 0.24f, 0.34f, 0.90f * uiFade);
+        Color trackOffBorder = rgba(0.76f, 0.86f, 0.98f, 0.80f * uiFade);
+        Color trackOnBg = rgba(0.06f, 0.56f, 0.98f, 0.98f * uiFade);
+        Color trackOnBorder = rgba(0.92f, 0.98f, 1.00f, 1.00f * uiFade);
 
         Color curTrackBg = {
             trackOffBg.r + (trackOnBg.r - trackOffBg.r) * t,
@@ -2290,14 +2749,10 @@ void UIOverlay::render(int screenW, int screenH) {
             trackOffBorder.a + (trackOnBorder.a - trackOffBorder.a) * t
         };
 
-        if (t > 0.05f) {
-            drawRoundRect(x - 2.0f * uiScale, y - 2.0f * uiScale, x + swW + 2.0f * uiScale, y + swH + 2.0f * uiScale, r + 2.0f * uiScale,
-                          rgba(0.32f, 0.82f, 1.0f, 0.28f * t * uiFade));
+        if (!drawSmgCapsule(x, y, x + swW, y + swH, smg_ui::TEX_BTN_A, curTrackBorder, curTrackBg, uiFade, true)) {
+            drawRoundRect(x, y, x + swW, y + swH, r, curTrackBorder);
+            drawRoundRect(x + 1.5f * uiScale, y + 1.5f * uiScale, x + swW - 1.5f * uiScale, y + swH - 1.5f * uiScale, r - 1.5f * uiScale, curTrackBg);
         }
-        drawRoundRect(x, y, x + swW, y + swH, r, curTrackBorder);
-        drawRoundRect(x + 1.5f * uiScale, y + 1.5f * uiScale, x + swW - 1.5f * uiScale, y + swH - 1.5f * uiScale, r - 1.5f * uiScale, curTrackBg);
-        // Glossy top sheen band
-        drawRoundRect(x + 5.0f * uiScale, y + 2.2f * uiScale, x + swW - 5.0f * uiScale, y + swH * 0.44f, r * 0.4f, rgba(1.0f, 1.0f, 1.0f, 0.22f * uiFade));
 
         float curThumbR = r * (0.72f + 0.08f * t);
         float thumbMinX = x + r;
@@ -2306,8 +2761,8 @@ void UIOverlay::render(int screenW, int screenH) {
         drawCircle(curThumbX, y + r + 1.0f * uiScale, curThumbR, rgba(0.0f, 0.0f, 0.0f, 0.24f * uiFade));
         Color curThumbCol = {
             0.90f + 0.10f * t,
-            0.92f + 0.04f * t,
-            0.96f - 0.16f * t,
+            0.94f + 0.04f * t,
+            0.98f - 0.14f * t,
             uiFade
         };
         drawCircle(curThumbX, y + r, curThumbR, rgba(1.0f, 1.0f, 1.0f, uiFade));
@@ -2316,10 +2771,12 @@ void UIOverlay::render(int screenW, int screenH) {
     };
 
     auto drawSegmentedGroup = [&](float x, float y, float grpW, float grpH, const char** labels, int count, int activeIdx) {
-        float r = grpH * 0.5f;
-        drawRoundRect(x, y + 1.5f * uiScale, x + grpW, y + grpH + 1.5f * uiScale, r, rgba(0.0f, 0.0f, 0.0f, 0.22f * uiFade));
-        drawRoundRect(x, y, x + grpW, y + grpH, r, rgba(0.88f, 0.92f, 0.98f, 0.52f * uiFade));
-        drawRoundRect(x + 1.4f * uiScale, y + 1.4f * uiScale, x + grpW - 1.4f * uiScale, y + grpH - 1.4f * uiScale, std::max(1.0f, r - 1.4f * uiScale), rgba(0.08f, 0.10f, 0.15f, 0.82f * uiFade));
+        if (!drawSmgCapsule(x, y, x + grpW, y + grpH, smg_ui::TEX_BTN_C,
+                            rgba(0.55f, 0.82f, 1.00f, 0.85f), rgba(0.06f, 0.16f, 0.28f, 0.88f), uiFade, true)) {
+            float r = grpH * 0.5f;
+            drawRoundRect(x, y, x + grpW, y + grpH, r, rgba(0.88f, 0.92f, 0.98f, 0.52f * uiFade));
+            drawRoundRect(x + 1.4f * uiScale, y + 1.4f * uiScale, x + grpW - 1.4f * uiScale, y + grpH - 1.4f * uiScale, std::max(1.0f, r - 1.4f * uiScale), rgba(0.08f, 0.10f, 0.15f, 0.82f * uiFade));
+        }
 
         float segW = (grpW - 4.0f * uiScale) / (float)count;
         for (int i = 0; i < count; i++) {
@@ -2327,16 +2784,18 @@ void UIOverlay::render(int screenW, int screenH) {
             float sx1 = sx0 + segW;
             bool active = (i == activeIdx);
             if (active) {
-                float ar = std::max(1.0f, r - 2.0f * uiScale);
-                drawRoundRect(sx0, y + 2.0f * uiScale, sx1, y + grpH - 2.0f * uiScale, ar, rgba(0.95f, 0.98f, 1.00f, 0.98f * uiFade));
-                drawRoundRect(sx0 + 1.2f * uiScale, y + 3.2f * uiScale, sx1 - 1.2f * uiScale, y + grpH - 3.2f * uiScale, std::max(1.0f, ar - 1.2f * uiScale), rgba(0.14f, 0.56f, 0.96f, 0.98f * uiFade));
-                drawRoundRect(sx0 + 5.0f * uiScale, y + 3.8f * uiScale, sx1 - 5.0f * uiScale, y + grpH * 0.46f, ar * 0.45f, rgba(1.0f, 1.0f, 1.0f, 0.28f * uiFade));
-                drawText(labels[i], (sx0 + sx1) * 0.5f + 0.8f * uiScale, y + grpH * 0.65f + 1.0f * uiScale, 0.31f * uiScale, rgba(0.0f, 0.0f, 0.0f, 0.42f * uiFade), 1);
-                drawText(labels[i], (sx0 + sx1) * 0.5f, y + grpH * 0.65f, 0.31f * uiScale, rgba(1.0f, 1.0f, 1.0f, uiFade), 1);
+                if (!drawSmgCapsule(sx0, y + 2.0f * uiScale, sx1, y + grpH - 2.0f * uiScale, smg_ui::TEX_BTN_A,
+                                    rgba(0.0f, 0.63f, 1.00f, 1.0f), rgba(1.00f, 1.00f, 1.00f, 1.0f), uiFade, false)) {
+                    float ar = std::max(1.0f, grpH * 0.5f - 2.0f * uiScale);
+                    drawRoundRect(sx0, y + 2.0f * uiScale, sx1, y + grpH - 2.0f * uiScale, ar, rgba(0.95f, 0.98f, 1.00f, 0.98f * uiFade));
+                    drawRoundRect(sx0 + 1.2f * uiScale, y + 3.2f * uiScale, sx1 - 1.2f * uiScale, y + grpH - 3.2f * uiScale, std::max(1.0f, ar - 1.2f * uiScale), rgba(0.14f, 0.56f, 0.96f, 0.98f * uiFade));
+                }
+                Color actTxt = hasSmgAssets ? rgba(0.16f, 0.20f, 0.26f, uiFade) : rgba(1.0f, 1.0f, 1.0f, uiFade);
+                drawText(labels[i], (sx0 + sx1) * 0.5f, y + grpH * 0.65f, 0.31f * uiScale, actTxt, 1);
             } else {
-                drawText(labels[i], (sx0 + sx1) * 0.5f, y + grpH * 0.65f, 0.31f * uiScale, rgba(0.86f, 0.90f, 0.96f, 0.85f * uiFade), 1);
+                drawText(labels[i], (sx0 + sx1) * 0.5f, y + grpH * 0.65f, 0.31f * uiScale, rgba(0.90f, 0.94f, 1.00f, 0.90f * uiFade), 1);
                 if (i > 0 && (i - 1) != activeIdx) {
-                    drawRoundRect(sx0 - 0.5f, y + 7.0f * uiScale, sx0 + 0.5f, y + grpH - 7.0f * uiScale, 0.0f, rgba(1.0f, 1.0f, 1.0f, 0.16f * uiFade));
+                    drawRoundRect(sx0 - 0.5f, y + 7.0f * uiScale, sx0 + 0.5f, y + grpH - 7.0f * uiScale, 0.0f, rgba(1.0f, 1.0f, 1.0f, 0.18f * uiFade));
                 }
             }
         }
@@ -2346,9 +2805,10 @@ void UIOverlay::render(int screenW, int screenH) {
     port_game_get_hud_info(&liveHud);
 
     // -------------------------------------------------------------
-    // Draw On-Screen Controls (HUD) - Hidden while real SMG PauseMenu is up
+    // Draw On-Screen Controls (HUD) - HIDDEN on ALL real SMG UI menus!
+    // (Title Screen, File Select, Pause Menu, Yes/No, Galaxy Select, Galaxy Map, Picture Book)
     // -------------------------------------------------------------
-    if (mSettings.showControls && mDrawerAnim < 0.98f && !liveHud.pauseMenuSelecting) {
+    if (mSettings.showControls && mDrawerAnim < 0.98f && !liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting) {
         float hudOp = op * (1.0f - mDrawerAnim * 0.75f);
         float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
 
@@ -2544,11 +3004,20 @@ void UIOverlay::render(int screenW, int screenH) {
         }
 
         float pillR = fpsH * 0.5f;
-        drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
-        float inset = 1.2f * baseDpi;
-        drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset, std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
+        if (!drawSmgCapsule(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, smg_ui::TEX_BTN_C,
+                            rgba(0.32f, 0.72f, 0.96f, 0.85f), rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
+            drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
+            float inset = 1.2f * baseDpi;
+            drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset, std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
+        }
         drawCircle(fpsX + 12.0f * fs, fpsY + fpsH * 0.5f, 4.0f * fs, dotCol);
-        drawText(fpsTxt, fpsX + 22.0f * fs, fpsY + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+        char numOnly[16];
+        if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
+            drawSmgDigits(numOnly, fpsX + 22.0f * fs, fpsY + 21.0f * fs, 18.0f * fs, rgba(1, 1, 1, 1), 0)) {
+            drawText("FPS", fpsX + fpsW - 8.0f * fs, fpsY + 19.2f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
+        } else {
+            drawText(fpsTxt, fpsX + 22.0f * fs, fpsY + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+        }
     };
 
     // -------------------------------------------------------------
@@ -2559,69 +3028,69 @@ void UIOverlay::render(int screenW, int screenH) {
     }
 
     // -------------------------------------------------------------
-    // Authentic SMG Frosted Trigger Pill (Top-Left) OR PauseMenu Pills
+    // Real SMG Component Buttons:
+    //  - Title Screen: Settings button (top-right)
+    //  - Pause Menu: Settings (+ Galaxy Warp in Plus) at bottom
+    //  - Sub-Menus (File Select / Galaxy Map / Dialogs): Back arrow pill (bottom-left)
+    //  - Active Gameplay: NO floating Settings button anywhere!
     // -------------------------------------------------------------
-    if (mDrawerAnim < 0.95f && liveHud.pauseMenuSelecting) {
-        // Float matching Wii SMG glossy pearl-white pill button(s) cleanly at bottom safe zone
-        // right inside the actual game's PauseMenu!
-        auto drawSmgFloatPill = [&](float x0, float y0, float x1, float y1, const Color& rim, const Color& fillTop, const Color& fillBot, const char* label, const Color& txtCol, bool goldStar) {
-            float pr = (y1 - y0) * 0.5f;
-            drawRoundRect(x0, y0 + 3.0f * uiScale, x1, y1 + 3.0f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.34f));
-            drawRoundRect(x0 - 2.5f * uiScale, y0 - 2.5f * uiScale, x1 + 2.5f * uiScale, y1 + 2.5f * uiScale, pr + 2.5f * uiScale, rgba(0.32f, 0.80f, 1.0f, 0.22f + 0.10f * sinf(animPhase * 3.0f)));
-            drawRoundRect(x0, y0, x1, y1, pr, rim);
-            float bi = 2.0f * uiScale;
-            drawRoundRect(x0 + bi, y0 + bi, x1 - bi, y1 - bi, pr - bi, fillBot);
-            drawRoundRect(x0 + bi + 1.0f * uiScale, y0 + bi, x1 - bi - 1.0f * uiScale, y0 + (y1 - y0) * 0.56f, (pr - bi) * 0.85f, fillTop);
-            drawRoundRect(x0 + 10.0f * uiScale, y0 + 3.5f * uiScale, x1 - 10.0f * uiScale, y0 + (y1 - y0) * 0.36f, pr * 0.35f, rgba(1.0f, 1.0f, 1.0f, 0.38f));
-            float starX = x0 + 24.0f * uiScale;
-            float midY = (y0 + y1) * 0.5f;
-            if (goldStar) {
-                drawStar(starX, midY, 8.8f * uiScale, rgba(1.0f, 0.86f, 0.20f, 1.0f), sinf(animPhase * 1.4f) * 0.16f);
-            } else {
-                drawCogwheel(starX, midY, 8.8f * uiScale, rgba(0.14f, 0.44f, 0.86f, 1.0f), animPhase * 0.45f);
-            }
-            drawText(label, (x0 + x1) * 0.5f + 8.0f * uiScale, midY + 5.5f * uiScale, 0.36f * uiScale, txtCol, 1);
-        };
+    auto drawRealSmgActionPill = [&](float x0, float y0, float x1, float y1, bool pressed, bool goldTheme,
+                                     smg_ui::TexId iconId, const char* label) {
+        float scPress = pressed ? 0.96f : 1.0f;
+        float cx = (x0 + x1) * 0.5f;
+        float cy = (y0 + y1) * 0.5f;
+        float hw = (x1 - x0) * 0.5f * scPress;
+        float hh = (y1 - y0) * 0.5f * scPress;
+        float ax0 = cx - hw, ay0 = cy - hh, ax1 = cx + hw, ay1 = cy + hh;
+        Color rim = goldTheme ? rgba(0.96f, 0.72f, 0.08f, 1.0f) : rgba(0.0f, 0.63f, 1.0f, 1.0f);
+        Color fill = goldTheme ? rgba(1.0f, 0.96f, 0.78f, 1.0f) : rgba(1.0f, 1.0f, 1.0f, 1.0f);
+        Color txtCol = goldTheme ? rgba(0.24f, 0.14f, 0.02f, 1.0f) : rgba(0.24f, 0.27f, 0.32f, 1.0f); // exact pausemenu.brlyt Txt1 charcoal!
+        if (!drawSmgCapsule(ax0, ay0, ax1, ay1, smg_ui::TEX_BTN_A, rim, fill, 1.0f, true)) {
+            float pr = hh;
+            drawRoundRect(ax0, ay0 + 2.5f * uiScale, ax1, ay1 + 2.5f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.30f));
+            drawRoundRect(ax0, ay0, ax1, ay1, pr, rim);
+            drawRoundRect(ax0 + 2.0f * uiScale, ay0 + 2.0f * uiScale, ax1 - 2.0f * uiScale, ay1 - 2.0f * uiScale, pr - 2.0f * uiScale, fill);
+        }
+        float ix = ax0 + 24.0f * uiScale;
+        if (!drawSmgIcon(iconId, ix, cy, 24.0f * uiScale, 1.0f,
+                         goldTheme ? rgba(0.65f, 0.38f, 0.02f, 1.0f) : rgba(0.0f, 0.45f, 0.85f, 1.0f),
+                         goldTheme ? rgba(1.0f, 0.92f, 0.45f, 1.0f) : rgba(0.10f, 0.50f, 0.90f, 1.0f))) {
+            if (goldTheme) drawStar(ix, cy, 9.0f * uiScale, rgba(1.0f, 0.82f, 0.12f, 1.0f), 0.0f);
+            else if (iconId == smg_ui::TEX_ICON_BACK) drawChevron(ix, cy, 9.0f * uiScale, txtCol, 3.14159265f);
+            else drawCogwheel(ix, cy, 9.0f * uiScale, rgba(0.08f, 0.48f, 0.90f, 1.0f), cogRot);
+        }
+        drawText(label, cx + 10.0f * uiScale, cy + 6.0f * uiScale, 0.35f * uiScale, txtCol, 1);
+    };
 
-        float pH = 44.0f * uiScale;
-        float pY0 = h - pH - 22.0f * uiScale;
+    if (mDrawerAnim < 0.95f && liveHud.onTitleScreen) {
+        float btnW = 166.0f * uiScale;
+        float btnH = 48.0f * uiScale;
+        float bx1 = w - 24.0f * uiScale;
+        float bx0 = bx1 - btnW;
+        float by0 = 22.0f * uiScale;
+        drawRealSmgActionPill(bx0, by0, bx1, by0 + btnH, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
+    } else if (mDrawerAnim < 0.95f && liveHud.pauseMenuSelecting) {
+        float pH = 48.0f * uiScale;
+        float pY0 = h - pH - 20.0f * uiScale;
         float pY1 = pY0 + pH;
         if (mPlusEdition) {
-            float btnW = 166.0f * uiScale;
-            float gap = 14.0f * uiScale;
+            float btnW = 174.0f * uiScale;
+            float gap = 16.0f * uiScale;
             float x0 = w * 0.5f - btnW - gap * 0.5f;
             float wx0 = w * 0.5f + gap * 0.5f;
-            drawSmgFloatPill(x0, pY0, x0 + btnW, pY1,
-                             rgba(0.28f, 0.72f, 0.98f, 0.95f),
-                             rgba(0.98f, 0.99f, 1.00f, 1.00f),
-                             rgba(0.84f, 0.90f, 0.97f, 0.98f),
-                             "Settings", rgba(0.12f, 0.17f, 0.26f, 1.0f), false);
-            drawSmgFloatPill(wx0, pY0, wx0 + btnW, pY1,
-                             rgba(0.98f, 0.84f, 0.28f, 0.98f),
-                             rgba(1.00f, 0.96f, 0.76f, 1.00f),
-                             rgba(0.98f, 0.78f, 0.22f, 0.98f),
-                             "Galaxy Warp", rgba(0.22f, 0.14f, 0.02f, 1.0f), true);
+            drawRealSmgActionPill(x0, pY0, x0 + btnW, pY1, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
+            drawRealSmgActionPill(wx0, pY0, wx0 + btnW, pY1, mBtnWarpPressed, true, smg_ui::TEX_ICON_MAP, "Galaxy Warp");
         } else {
-            float btnW = 188.0f * uiScale;
+            float btnW = 192.0f * uiScale;
             float x0 = (w - btnW) * 0.5f;
-            drawSmgFloatPill(x0, pY0, x0 + btnW, pY1,
-                             rgba(0.28f, 0.72f, 0.98f, 0.95f),
-                             rgba(0.98f, 0.99f, 1.00f, 1.00f),
-                             rgba(0.84f, 0.90f, 0.97f, 0.98f),
-                             "Settings", rgba(0.12f, 0.17f, 0.26f, 1.0f), false);
+            drawRealSmgActionPill(x0, pY0, x0 + btnW, pY1, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
         }
-    } else if (mDrawerAnim < 0.95f) {
-        float tabW = 56.0f * baseDpi;
-        float tabH = 48.0f * baseDpi;
-        float tabY = 22.0f * baseDpi;
-        float tabPr = mBtnCfgPressed ? 0.92f : 1.0f;
-
-        // Authentic Wii SMG frosted pearl-white docked pill with drop shadow
-        drawRoundRect(-10.0f, tabY + 2.5f * baseDpi, tabW * tabPr + 1.0f * baseDpi, tabY + tabH + 2.5f * baseDpi, 24.0f * baseDpi, rgba(0.0f, 0.0f, 0.0f, 0.28f));
-        drawRoundRect(-10.0f, tabY, tabW * tabPr, tabY + tabH, 24.0f * baseDpi, rgba(0.24f, 0.42f, 0.68f, 0.65f));
-        drawRoundRect(-10.0f, tabY + 1.6f * baseDpi, tabW * tabPr - 1.6f * baseDpi, tabY + tabH - 1.6f * baseDpi, 22.4f * baseDpi, rgba(0.93f, 0.96f, 1.00f, 0.90f));
-        drawRoundRect(-10.0f, tabY + 2.8f * baseDpi, tabW * tabPr - 4.0f * baseDpi, tabY + tabH * 0.48f, 18.0f * baseDpi, rgba(1.0f, 1.0f, 1.0f, 0.45f));
-        drawCogwheel(tabW * 0.50f, tabY + tabH * 0.5f, 14.5f * baseDpi, rgba(0.14f, 0.44f, 0.86f, 1.0f), cogRot);
+    } else if (mDrawerAnim < 0.95f && liveHud.inMenuMode) {
+        float backW = 132.0f * uiScale;
+        float backH = 46.0f * uiScale;
+        float backX0 = 20.0f * uiScale;
+        float backY0 = h - backH - 20.0f * uiScale;
+        drawRealSmgActionPill(backX0, backY0, backX0 + backW, backY0 + backH, mBtnBackPressed, false, smg_ui::TEX_ICON_BACK, "Back");
     }
 
     // -------------------------------------------------------------
@@ -2739,15 +3208,16 @@ void UIOverlay::render(int screenW, int screenH) {
         float colW = twoCol ? ((deckW - colGap) * 0.5f) : deckW;
         float visibleDeckH = std::max(1.0f, mDeckBottomY - mDeckTopY);
 
-        Color cCardBg = sc(rgba(0.055f, 0.072f, 0.115f, 0.78f));
-        Color cCardBgAlt = sc(rgba(0.075f, 0.098f, 0.152f, 0.82f));
-        Color cCardBorder = sc(rgba(0.92f, 0.95f, 1.00f, 0.46f));
-        Color cCardBorderGold = sc(rgba(1.00f, 0.87f, 0.34f, 0.84f));
-        Color cDivider = sc(rgba(1.00f, 1.00f, 1.00f, 0.15f));
-        Color cHeader = sc(rgba(0.46f, 0.86f, 1.00f, 1.0f));
+        // Exact PauseMenu.arc (pausemenu.brlyt) Cerulean Teal Stagebase palette!
+        Color cCardBg = sc(rgba(0.025f, 0.165f, 0.245f, 0.88f));
+        Color cCardBgAlt = sc(rgba(0.040f, 0.215f, 0.310f, 0.92f));
+        Color cCardBorder = sc(rgba(0.45f, 0.84f, 1.00f, 0.92f));
+        Color cCardBorderGold = sc(rgba(1.00f, 0.87f, 0.34f, 0.96f));
+        Color cDivider = sc(rgba(1.00f, 1.00f, 1.00f, 0.16f));
+        Color cHeader = sc(rgba(0.55f, 0.90f, 1.00f, 1.0f));
         Color cGold = sc(rgba(1.00f, 0.87f, 0.28f, 1.0f));
-        Color cTextPrimary = sc(rgba(0.98f, 0.99f, 1.00f, 1.0f));
-        Color cTextSecondary = sc(rgba(0.82f, 0.87f, 0.95f, 0.90f));
+        Color cTextPrimary = sc(rgba(0.99f, 0.99f, 1.00f, 1.0f));
+        Color cTextSecondary = sc(rgba(0.84f, 0.91f, 0.97f, 0.92f));
         float swW = 50.0f * uiScale, swH = 28.0f * uiScale;
 
         auto pushFixedHit = [&](float x0, float y0, float x1, float y1, int kind, int arg0 = 0, int arg1 = 0, float p0 = 0.0f, float p1 = 0.0f) {
@@ -2762,25 +3232,25 @@ void UIOverlay::render(int screenW, int screenH) {
         };
 
         auto drawSectionTitle = [&](float x0, float y, const char* title, const Color& accent, bool starGlyph = true) {
-            if (starGlyph) {
-                drawStar(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.8f * uiScale, accent, sinf(animPhase * 1.4f) * 0.14f);
-            } else {
-                drawSparkle(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.2f * uiScale, accent, animPhase * 0.6f);
+            smg_ui::TexId icon = starGlyph ? smg_ui::TEX_ICON_GET_STAR : smg_ui::TEX_ICON_HAND_STAR;
+            if (!drawSmgIcon(icon, x0 + 18.0f * uiScale, y + 18.0f * uiScale, 16.0f * uiScale, oa,
+                             rgba(0.10f, 0.55f, 0.95f, 1.0f), accent)) {
+                if (starGlyph) drawStar(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.8f * uiScale, accent, sinf(animPhase * 1.4f) * 0.14f);
+                else drawSparkle(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.2f * uiScale, accent, animPhase * 0.6f);
             }
-            drawText(title, x0 + 30.0f * uiScale, y + 23.0f * uiScale, 0.31f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.48f)), 0);
-            drawText(title, x0 + 29.0f * uiScale, y + 22.0f * uiScale, 0.31f * uiScale, accent, 0);
+            drawText(title, x0 + 31.0f * uiScale, y + 23.0f * uiScale, 0.31f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.50f)), 0);
+            drawText(title, x0 + 30.0f * uiScale, y + 22.0f * uiScale, 0.31f * uiScale, accent, 0);
         };
 
         auto drawGlossyBtn = [&](float x0, float y0, float x1, float y1, float r, const Color& rim, const Color& fill, const char* label, const Color& txtCol, float txtScale = 0.33f) {
-            float hBtn = y1 - y0;
-            float pr = std::min(r * 1.15f, hBtn * 0.5f);
-            // Soft drop shadow + crisp outer rim + inner bevel fill + SMG glossy upper glass band
-            drawRoundRect(x0, y0 + 2.2f * uiScale, x1, y1 + 2.2f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.30f * oa));
-            drawRoundRect(x0, y0, x1, y1, pr, sc(rim));
-            float inset = 1.6f * uiScale;
-            drawRoundRect(x0 + inset, y0 + inset, x1 - inset, y1 - inset, std::max(1.0f, pr - inset), sc(fill));
-            if (hBtn > 16.0f * uiScale) {
-                drawRoundRect(x0 + 6.0f * uiScale, y0 + 2.4f * uiScale, x1 - 6.0f * uiScale, y0 + hBtn * 0.46f, std::max(1.0f, pr * 0.58f), rgba(1.0f, 1.0f, 1.0f, 0.24f * oa));
+            // Real PauseMenu.arc/mybuttonatypeside.tpl 6-quad mirrored Nintendo capsule!
+            if (!drawSmgCapsule(x0, y0, x1, y1, smg_ui::TEX_BTN_A, sc(rim), sc(fill), oa, true)) {
+                float hBtn = y1 - y0;
+                float pr = std::min(r * 1.15f, hBtn * 0.5f);
+                drawRoundRect(x0, y0 + 2.2f * uiScale, x1, y1 + 2.2f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.30f * oa));
+                drawRoundRect(x0, y0, x1, y1, pr, sc(rim));
+                float inset = 1.6f * uiScale;
+                drawRoundRect(x0 + inset, y0 + inset, x1 - inset, y1 - inset, std::max(1.0f, pr - inset), sc(fill));
             }
             float lum = txtCol.r * 0.299f + txtCol.g * 0.587f + txtCol.b * 0.114f;
             if (lum > 0.55f) {
@@ -4170,13 +4640,13 @@ void UIOverlay::render(int screenW, int screenH) {
         }
 
         // ---------------------------------------------------------
-        // B. Translucent SMG Header Strip (No heavy opaque slab!)
+        // B. Real SMG Cerulean Stagebase Header Bar (exact pausemenu.brlyt PicStagebase!)
         // ---------------------------------------------------------
         addGradRect(0.0f, 0.0f, w, headerH,
-                    rgba(0.02f, 0.03f, 0.06f, (liveHud.inGame ? 0.62f : 0.88f) * oa),
-                    rgba(0.02f, 0.03f, 0.06f, (liveHud.inGame ? 0.46f : 0.78f) * oa));
-        drawRoundRect(0.0f, headerH - 1.6f * uiScale, w, headerH, 0.0f, rgba(0.92f, 0.96f, 1.00f, 0.48f * oa));
-        drawRoundRect(0.0f, mDeckBottomY + 2.0f * uiScale, w, h, 0.0f, rgba(0.01f, 0.02f, 0.04f, (liveHud.inGame ? 0.48f : 0.88f) * oa));
+                    rgba(0.00f, 0.36f, 0.48f, (liveHud.inGame ? 0.88f : 0.95f) * oa),
+                    rgba(0.00f, 0.26f, 0.38f, (liveHud.inGame ? 0.80f : 0.92f) * oa));
+        drawRoundRect(0.0f, headerH - 2.0f * uiScale, w, headerH, 0.0f, rgba(0.45f, 0.86f, 1.00f, 0.72f * oa));
+        drawRoundRect(0.0f, mDeckBottomY + 2.0f * uiScale, w, h, 0.0f, rgba(0.00f, 0.18f, 0.28f, (liveHud.inGame ? 0.60f : 0.92f) * oa));
 
         // ---------------------------------------------------------
         // C. Top Header Bar: Real SMG PauseMenu Title & Live Counters
@@ -4233,36 +4703,42 @@ void UIOverlay::render(int screenW, int screenH) {
             drawText(mPlusEdition ? "PAUSED  •  GalaxyMobile+ v0.7.8" : "PAUSED  •  GalaxyMobile v0.7.8",
                      emblemX + 24.0f * uiScale, headerH * 0.5f + 18.0f * uiScale, 0.24f * uiScale, cGold, 0);
 
-            // Live SMG HUD Counter Pills (Stars, Coins, Star Bits, Lives) to the left of Continue
+            // Real SMG HUD Counter Pills (real Star/Coin/Star Bit/Mario-Luigi textures + NumberFont.brfnt!)
             auto drawCounterPill = [&](float rightX, const char* numTxt, int iconKind) -> float {
-                float pw = 76.0f * uiScale;
-                float ph = 32.0f * uiScale;
+                float pw = 80.0f * uiScale;
+                float ph = 34.0f * uiScale;
                 float x0 = rightX - pw;
                 float y0 = (headerH - ph) * 0.5f;
-                drawRoundRect(x0, y0, rightX, y0 + ph, ph * 0.5f, sc(rgba(0.92f, 0.96f, 1.0f, 0.45f)));
-                drawRoundRect(x0 + 1.4f * uiScale, y0 + 1.4f * uiScale, rightX - 1.4f * uiScale, y0 + ph - 1.4f * uiScale, (ph - 2.8f * uiScale) * 0.5f, sc(rgba(0.05f, 0.08f, 0.14f, 0.78f)));
-                float ix = x0 + 16.0f * uiScale;
-                float iy = y0 + ph * 0.5f;
-                if (iconKind == 0) {
-                    drawStar(ix, iy, 8.2f * uiScale, cGold, 0.0f);
-                } else if (iconKind == 1) {
-                    drawCircle(ix, iy, 7.2f * uiScale, sc(rgba(1.0f, 0.80f, 0.16f, 1.0f)));
-                    drawCircle(ix, iy, 4.4f * uiScale, sc(rgba(1.0f, 0.93f, 0.48f, 1.0f)));
-                } else if (iconKind == 2) {
-                    drawSparkle(ix, iy, 8.0f * uiScale, sc(rgba(0.45f, 0.90f, 1.0f, 1.0f)), 0.35f);
-                } else {
-                    bool isLuigi = mPlusEdition && (mSettings.playerCharacter != 0);
-                    drawCircle(ix, iy, 7.0f * uiScale, sc(isLuigi ? rgba(0.22f, 0.82f, 0.32f, 1.0f) : rgba(0.94f, 0.24f, 0.22f, 1.0f)));
-                    drawCircle(ix, iy - 1.0f * uiScale, 3.0f * uiScale, sc(rgba(1.0f, 1.0f, 1.0f, 0.92f)));
+                if (!drawSmgCapsule(x0, y0, rightX, y0 + ph, smg_ui::TEX_BTN_C,
+                                    rgba(0.45f, 0.86f, 1.0f, 0.82f), rgba(0.02f, 0.16f, 0.26f, 0.86f), oa, false)) {
+                    drawRoundRect(x0, y0, rightX, y0 + ph, ph * 0.5f, sc(rgba(0.92f, 0.96f, 1.0f, 0.45f)));
+                    drawRoundRect(x0 + 1.4f * uiScale, y0 + 1.4f * uiScale, rightX - 1.4f * uiScale, y0 + ph - 1.4f * uiScale, (ph - 2.8f * uiScale) * 0.5f, sc(rgba(0.05f, 0.08f, 0.14f, 0.78f)));
                 }
-                drawText(numTxt, rightX - 12.0f * uiScale, iy + 5.5f * uiScale, 0.32f * uiScale, cTextPrimary, 2);
+                float ix = x0 + 18.0f * uiScale;
+                float iy = y0 + ph * 0.5f;
+                bool isLuigi = mPlusEdition && (mSettings.playerCharacter != 0);
+                smg_ui::TexId tid = (iconKind == 0) ? smg_ui::TEX_ICON_STAR :
+                                    (iconKind == 1) ? smg_ui::TEX_ICON_COIN :
+                                    (iconKind == 2) ? smg_ui::TEX_ICON_STAR_PIECE :
+                                    (isLuigi ? smg_ui::TEX_ICON_LUIGI : smg_ui::TEX_ICON_MARIO);
+                if (!drawSmgIcon(tid, ix, iy, 22.0f * uiScale, oa)) {
+                    if (iconKind == 0) drawStar(ix, iy, 8.2f * uiScale, cGold, 0.0f);
+                    else if (iconKind == 1) {
+                        drawCircle(ix, iy, 7.2f * uiScale, sc(rgba(1.0f, 0.80f, 0.16f, 1.0f)));
+                        drawCircle(ix, iy, 4.4f * uiScale, sc(rgba(1.0f, 0.93f, 0.48f, 1.0f)));
+                    } else if (iconKind == 2) drawSparkle(ix, iy, 8.0f * uiScale, sc(rgba(0.45f, 0.90f, 1.0f, 1.0f)), 0.35f);
+                    else drawCircle(ix, iy, 7.0f * uiScale, sc(isLuigi ? rgba(0.22f, 0.82f, 0.32f, 1.0f) : rgba(0.94f, 0.24f, 0.22f, 1.0f)));
+                }
+                if (!drawSmgDigits(numTxt, rightX - 11.0f * uiScale, iy + 8.5f * uiScale, 20.0f * uiScale, sc(rgba(1, 1, 1, 1)), 2)) {
+                    drawText(numTxt, rightX - 11.0f * uiScale, iy + 5.5f * uiScale, 0.32f * uiScale, cTextPrimary, 2);
+                }
                 return x0 - 8.0f * uiScale;
             };
 
             if (w >= 900.0f * uiScale) {
                 char buf[16];
                 float cx = doneX0 - 14.0f * uiScale;
-                snprintf(buf, sizeof(buf), "x%d", liveHud.lives);
+                snprintf(buf, sizeof(buf), "%d", liveHud.lives);
                 cx = drawCounterPill(cx, buf, 3);
                 snprintf(buf, sizeof(buf), "%d", liveHud.starPieces);
                 cx = drawCounterPill(cx, buf, 2);
@@ -4274,7 +4750,9 @@ void UIOverlay::render(int screenW, int screenH) {
         } else {
             float emblemX = 38.0f * uiScale;
             float emblemY = headerH * 0.5f;
-            drawStar(emblemX, emblemY, 15.0f * uiScale, cGold, sinf(animPhase * 1.2f) * 0.14f);
+            if (!drawSmgIcon(smg_ui::TEX_ICON_GET_STAR, emblemX, emblemY, 30.0f * uiScale, oa)) {
+                drawStar(emblemX, emblemY, 15.0f * uiScale, cGold, sinf(animPhase * 1.2f) * 0.14f);
+            }
             const char* mainTitle = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
             drawText(mainTitle, emblemX + 27.0f * uiScale, headerH * 0.5f, 0.50f * uiScale, sc(rgba(0,0,0,0.45f)), 0);
             drawText(mainTitle, emblemX + 26.0f * uiScale, headerH * 0.5f - 1.0f * uiScale, 0.50f * uiScale, cTextPrimary, 0);
@@ -4295,22 +4773,25 @@ void UIOverlay::render(int screenW, int screenH) {
         float navX0 = railX0 + 6.0f * uiScale;
         float navX1 = railX1 - 6.0f * uiScale;
 
-        // Helper for unselected floating SMG pill backdrop behind each tab
+        // Helper for unselected real SMG capsule pill behind each tab
         auto drawNavPillBg = [&](float y, float hPill, bool isSel) {
-            float pr = hPill * 0.5f;
-            drawRoundRect(navX0, y + 2.0f * uiScale, navX1, y + hPill + 2.0f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.24f * oa));
             if (!isSel) {
-                drawRoundRect(navX0, y, navX1, y + hPill, pr, sc(rgba(0.90f, 0.94f, 1.00f, 0.40f)));
-                drawRoundRect(navX0 + 1.4f * uiScale, y + 1.4f * uiScale, navX1 - 1.4f * uiScale, y + hPill - 1.4f * uiScale, std::max(1.0f, pr - 1.4f * uiScale), sc(rgba(0.06f, 0.09f, 0.14f, 0.70f)));
+                if (!drawSmgCapsule(navX0, y, navX1, y + hPill, smg_ui::TEX_BTN_C,
+                                    rgba(0.45f, 0.84f, 1.00f, 0.78f), rgba(0.02f, 0.16f, 0.25f, 0.82f), oa, true)) {
+                    float pr = hPill * 0.5f;
+                    drawRoundRect(navX0, y, navX1, y + hPill, pr, sc(rgba(0.90f, 0.94f, 1.00f, 0.40f)));
+                    drawRoundRect(navX0 + 1.4f * uiScale, y + 1.4f * uiScale, navX1 - 1.4f * uiScale, y + hPill - 1.4f * uiScale, std::max(1.0f, pr - 1.4f * uiScale), sc(rgba(0.06f, 0.09f, 0.14f, 0.70f)));
+                }
             }
         };
 
-        // Animated SMG Sky-Aqua Glossy Active Capsule Indicator
-        float indR = mTabIndicatorH * 0.5f;
-        drawRoundRect(navX0 - 2.0f * uiScale, mTabIndicatorY - 2.0f * uiScale, navX1 + 2.0f * uiScale, mTabIndicatorY + mTabIndicatorH + 2.0f * uiScale, indR + 2.0f * uiScale, rgba(0.32f, 0.82f, 1.0f, 0.24f * oa));
-        drawRoundRect(navX0, mTabIndicatorY, navX1, mTabIndicatorY + mTabIndicatorH, indR, sc(rgba(0.95f, 0.98f, 1.00f, 0.96f)));
-        drawRoundRect(navX0 + 1.8f * uiScale, mTabIndicatorY + 1.8f * uiScale, navX1 - 1.8f * uiScale, mTabIndicatorY + mTabIndicatorH - 1.8f * uiScale, std::max(1.0f, indR - 1.8f * uiScale), sc(rgba(0.10f, 0.50f, 0.95f, 0.98f)));
-        drawRoundRect(navX0 + 8.0f * uiScale, mTabIndicatorY + 3.0f * uiScale, navX1 - 8.0f * uiScale, mTabIndicatorY + mTabIndicatorH * 0.46f, indR * 0.48f, rgba(1.0f, 1.0f, 1.0f, 0.26f * oa));
+        // Animated Real SMG Active Capsule Indicator (PauseMenu.arc/mybuttonatypeside.tpl!)
+        if (!drawSmgCapsule(navX0, mTabIndicatorY, navX1, mTabIndicatorY + mTabIndicatorH, smg_ui::TEX_BTN_A,
+                            rgba(0.00f, 0.63f, 1.00f, 1.00f), rgba(0.10f, 0.54f, 0.94f, 1.00f), oa, true)) {
+            float indR = mTabIndicatorH * 0.5f;
+            drawRoundRect(navX0, mTabIndicatorY, navX1, mTabIndicatorY + mTabIndicatorH, indR, sc(rgba(0.95f, 0.98f, 1.00f, 0.96f)));
+            drawRoundRect(navX0 + 1.8f * uiScale, mTabIndicatorY + 1.8f * uiScale, navX1 - 1.8f * uiScale, mTabIndicatorY + mTabIndicatorH - 1.8f * uiScale, std::max(1.0f, indR - 1.8f * uiScale), sc(rgba(0.10f, 0.50f, 0.95f, 0.98f)));
+        }
 
         if (mWarpMenuOpen) {
             for (int c = 0; c < 8; c++) {
@@ -4330,8 +4811,11 @@ void UIOverlay::render(int screenW, int screenH) {
             // Selected Galaxy & Launch Star Beacon Card pinned at bottom of Left Rail
             float launchTop = railBotY - 96.0f * uiScale;
             if (launchTop > railTopY + 14.0f * uiScale + 8 * 34.0f * uiScale + 8.0f * uiScale) {
-                drawRoundRect(navX0, launchTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.95f, 0.98f, 1.00f, 0.52f)));
-                drawRoundRect(navX0 + 1.4f * uiScale, launchTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.78f)));
+                if (!drawSmgWindow(navX0, launchTop, navX1, railBotY - 12.0f * uiScale, smg_ui::TEX_SYS_WINDOW,
+                                   sc(rgba(0.55f, 0.88f, 1.00f, 0.90f)), sc(rgba(0.025f, 0.165f, 0.245f, 0.88f)), 1.0f, true, 14.0f * uiScale)) {
+                    drawRoundRect(navX0, launchTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.95f, 0.98f, 1.00f, 0.52f)));
+                    drawRoundRect(navX0 + 1.4f * uiScale, launchTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.78f)));
+                }
                 drawText("DESTINATION", navX0 + 10.0f * uiScale, launchTop + 17.0f * uiScale, 0.22f * uiScale, cGold, 0);
                 drawText(kGalaxies[mWarpSelectedGalaxy].displayName, navX0 + 10.0f * uiScale, launchTop + 33.0f * uiScale, 0.27f * uiScale, cTextPrimary, 0);
                 char btnLbl[32];
@@ -4385,10 +4869,17 @@ void UIOverlay::render(int screenW, int screenH) {
                 float th = 46.0f * uiScale;
                 bool isSel = (mSettingsTab == t);
                 drawNavPillBg(ty, th, isSel);
-                if (isSel) {
-                    drawStar(navX0 + 21.0f * uiScale, ty + th * 0.5f, 8.4f * uiScale, cGold, sinf(animPhase * 1.6f) * 0.14f);
-                } else {
-                    drawSparkle(navX0 + 21.0f * uiScale, ty + th * 0.5f, 5.8f * uiScale, sc(rgba(0.86f, 0.92f, 1.00f, 0.72f)), 0.0f);
+                smg_ui::TexId tabIcon = smg_ui::TEX_ICON_HAND_STAR;
+                if (t == 0) tabIcon = smg_ui::TEX_ICON_HAND_STAR;
+                else if (t == 1) tabIcon = smg_ui::TEX_ICON_STAR_PIECE;
+                else if (mPlusEdition && t == 2) tabIcon = smg_ui::TEX_ICON_GET_STAR;
+                else if (mPlusEdition && t == 3) tabIcon = smg_ui::TEX_ICON_MAP;
+                else tabIcon = smg_ui::TEX_ICON_LETTER;
+                if (!drawSmgIcon(tabIcon, navX0 + 21.0f * uiScale, ty + th * 0.5f, isSel ? 20.0f * uiScale : 17.0f * uiScale, oa,
+                                 isSel ? rgba(0.05f, 0.35f, 0.72f, 1.0f) : rgba(0.0f, 0.45f, 0.75f, 1.0f),
+                                 isSel ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.75f, 0.90f, 1.0f, 1.0f))) {
+                    if (isSel) drawStar(navX0 + 21.0f * uiScale, ty + th * 0.5f, 8.4f * uiScale, cGold, sinf(animPhase * 1.6f) * 0.14f);
+                    else drawSparkle(navX0 + 21.0f * uiScale, ty + th * 0.5f, 5.8f * uiScale, sc(rgba(0.86f, 0.92f, 1.00f, 0.72f)), 0.0f);
                 }
                 drawText(tabTitles[t], navX0 + 37.0f * uiScale, ty + 22.0f * uiScale, 0.34f * uiScale, sc(rgba(0,0,0,0.42f)), 0);
                 drawText(tabTitles[t], navX0 + 36.0f * uiScale, ty + 21.0f * uiScale, 0.34f * uiScale, isSel ? cTextPrimary : sc(rgba(0.92f, 0.95f, 1.0f, 0.94f)), 0);
@@ -4411,9 +4902,12 @@ void UIOverlay::render(int screenW, int screenH) {
             float teleTop = railBotY - 102.0f * uiScale;
             float minClear = tabsBottom + (liveHud.inGame ? 64.0f : 12.0f) * uiScale;
             if (teleTop > minClear) {
-                drawRoundRect(navX0, teleTop + 2.0f * uiScale, navX1, railBotY - 10.0f * uiScale, 16.0f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.24f)));
-                drawRoundRect(navX0, teleTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.90f, 0.94f, 1.00f, 0.42f)));
-                drawRoundRect(navX0 + 1.4f * uiScale, teleTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.72f)));
+                if (!drawSmgWindow(navX0, teleTop, navX1, railBotY - 12.0f * uiScale, smg_ui::TEX_SYS_WINDOW,
+                                   sc(rgba(0.45f, 0.84f, 1.00f, 0.86f)), sc(rgba(0.025f, 0.165f, 0.245f, 0.86f)), 1.0f, true, 14.0f * uiScale)) {
+                    drawRoundRect(navX0, teleTop + 2.0f * uiScale, navX1, railBotY - 10.0f * uiScale, 16.0f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.24f)));
+                    drawRoundRect(navX0, teleTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.90f, 0.94f, 1.00f, 0.42f)));
+                    drawRoundRect(navX0 + 1.4f * uiScale, teleTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.72f)));
+                }
 
                 char fpsLine[40];
                 if (mDisplayedFps >= 0) snprintf(fpsLine, sizeof(fpsLine), "%d / %d FPS", mDisplayedFps, std::max(30, std::min(60, mSettings.fpsLimit)));
@@ -4462,7 +4956,6 @@ void UIOverlay::render(int screenW, int screenH) {
 
     glActiveTexture(GL_TEXTURE0);
     glBindSampler(0, 0);
-    glBindTexture(GL_TEXTURE_2D, mFontTex);
 
     int vboIdx = mVboIdx;
     mVboIdx = (mVboIdx + 1) % kNumVbos;
@@ -4475,7 +4968,19 @@ void UIOverlay::render(int screenW, int screenH) {
     }
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)needBytes, verts.data());
 
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)verts.size());
+    unsigned int boundTex = 0;
+    for (const auto& b : mBatches) {
+        if (b.vertCount == 0) continue;
+        unsigned int tex = b.tex ? b.tex : mFontTex;
+        if (tex != boundTex) {
+            glBindTexture(GL_TEXTURE_2D, tex);
+            boundTex = tex;
+        }
+        if (mTevBlackLoc >= 0) {
+            glUniform3f(mTevBlackLoc, b.br, b.bg, b.bb);
+        }
+        glDrawArrays(GL_TRIANGLES, (GLint)b.startVert, (GLsizei)b.vertCount);
+    }
 
     glBindVertexArray(0);
     glDepthMask(GL_TRUE);

@@ -278,6 +278,9 @@ typedef struct PortGameHudInfo {
     int inGame;
     int isObservatory;
     int pauseMenuSelecting;
+    int pointerMode;
+    int onTitleScreen;
+    int inMenuMode;
     int stars;
     int coins;
     int starPieces;
@@ -289,6 +292,8 @@ void port_input_request_pause(void);
 void port_input_request_unpause(void);
 void port_game_set_pause_menu_open(int selecting);
 int port_game_is_pause_menu_open(void);
+void port_game_set_pointer_mode(int mode);
+int port_game_get_pointer_mode(void);
 void port_game_get_hud_info(PortGameHudInfo* outInfo);
 void port_game_request_return_action(int action); // 1 = Back to Observatory (or Title if in Observatory)
 int port_game_take_return_action(void);

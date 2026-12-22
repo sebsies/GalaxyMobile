@@ -4,6 +4,10 @@
 #include "Game/System/NerveExecutor.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 
+#ifdef TARGET_PC
+extern "C" void port_game_set_pointer_mode(int mode);
+#endif
+
 namespace {
     // static const f32 hDebugPrintX =
     // static const f32 hDebugPrintY =
@@ -327,6 +331,9 @@ void StarPointerOnOffController::updateMode() {
         if (mModeCounter[mode] > 0 || mRequested[mode]) {
             if (mode != mMode) {
                 mMode = mode;
+#ifdef TARGET_PC
+                port_game_set_pointer_mode(mMode);
+#endif
 
                 switch (mMode) {
                 case StarPointerMode_HomeButton:
@@ -414,6 +421,9 @@ void StarPointerOnOffController::updateMode() {
     }
 
     mMode = -1;
+#ifdef TARGET_PC
+    port_game_set_pointer_mode(-1);
+#endif
     setupBase();
 }
 

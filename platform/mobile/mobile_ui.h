@@ -86,6 +86,8 @@ public:
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
     void setFps(float fps);
+    void tickMenuTouch(PortPadState& pad, int screenW, int screenH);
+    bool isInDirectMenuMode() const;
     void invalidateStatusCache() { mLastStatusProbeNs = 0; mLastCookerPollNs = 0; mDirty = true; }
     Settings& settings() { return mSettings; }
     void setPlusEdition(bool plus) { mPlusEdition = plus; }
@@ -181,6 +183,20 @@ private:
     // Live Game Pause Menu Integration
     bool mOpenedFromPauseMenu = false;
     bool mRequestedPauseOnOpen = false;
+    bool mBtnBackPressed = false;
+    bool mBtnWarpPressed = false;
+
+    // Direct Mobile Touch on In-Game Menus (no on-screen controls, tap button directly)
+    bool mMenuTouchActive = false;
+    bool mMenuPendingClick = false;
+    int mMenuTouchPointerId = -1;
+    float mMenuTouchStartX = 0.0f;
+    float mMenuTouchStartY = 0.0f;
+    int64_t mMenuTouchDownNs = 0;
+    int64_t mMenuClickStartNs = 0;
+    int64_t mMenuClickEndNs = 0;
+    uint32_t mMenuClickMask = 0;
+    int mLastMenuMode = -999;
 
     // Virtual Stick State
     int mStickPointerId = -1;
@@ -225,6 +241,7 @@ private:
     // GL resources
     unsigned int mProg = 0;
     int mProjLoc = -1;
+    int mTevBlackLoc = -1;
     static constexpr int kNumVbos = 3;
     unsigned int mVaos[kNumVbos] = {};
     unsigned int mVbos[kNumVbos] = {};
@@ -233,6 +250,17 @@ private:
     unsigned int mFontTex = 0;
     int mAtlasW = 0;
     int mAtlasH = 0;
+
+    // Multi-texture & GX TEV dual-tint batching for real SMG UI assets
+    struct DrawBatch {
+        unsigned int tex = 0;
+        float br = 0.0f, bg = 0.0f, bb = 0.0f;
+        size_t startVert = 0;
+        size_t vertCount = 0;
+    };
+    std::vector<DrawBatch> mBatches;
+    unsigned int mCurBatchTex = 0;
+    float mCurTevBR = 0.0f, mCurTevBG = 0.0f, mCurTevBB = 0.0f;
 
     // Reusable UI vertex staging & cached system probes
     std::vector<UIVertex> mVerts;
