@@ -83,6 +83,7 @@ public:
     bool isSettingsOpen() const { return mSettingsOpen || mDrawerAnim > 0.01f; }
     void closeSettings(bool playCloseSe = true);
     void openSettings();
+    void openWarpView();
     bool handleBackButton();
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
@@ -258,12 +259,14 @@ private:
     struct DrawBatch {
         unsigned int tex = 0;
         float br = 0.0f, bg = 0.0f, bb = 0.0f;
+        bool additive = false;
         size_t startVert = 0;
         size_t vertCount = 0;
     };
     std::vector<DrawBatch> mBatches;
     unsigned int mCurBatchTex = 0;
     float mCurTevBR = 0.0f, mCurTevBG = 0.0f, mCurTevBB = 0.0f;
+    bool mCurAdditive = false;
 
     // Reusable UI vertex staging & cached system probes
     std::vector<UIVertex> mVerts;

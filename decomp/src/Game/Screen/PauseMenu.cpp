@@ -1,6 +1,7 @@
 #include "Game/Screen/PauseMenu.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/ButtonPaneController.hpp"
+#include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/LuigiLetter.hpp"
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
@@ -14,15 +15,236 @@
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SequenceUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#ifdef TARGET_PC
+#include <nw4r/lyt/pane.h>
+#endif
+
+#ifdef TARGET_PC
+extern "C" void port_open_settings_from_pause(int openWarp);
+extern "C" int port_is_settings_open(void);
+#endif
 
 namespace {
     const s32 cBackSequenceFadeFrame = 90;
 #ifdef TARGET_PC
-    // Shift the two native PauseMenu buttons neatly upward and scale uniformly (0.80x)
-    // so a matching 3rd row ("Settings" / "Settings | Warp") fits symmetrically in the
-    // open center gap (+77 .. -123) between PicStagebase and PicStagebase1.
-    const TVec2f cBackUpOffset(0.0f, 31.0f);
-    const TVec2f cBackDownOffset(0.0f, 62.0f);
+    // Scale the parent BackButton group uniformly (0.75x) so three real
+    // PauseMenu.arc buttons fit symmetrically inside the open gap (+77 .. -123)
+    // between PicStagebase and PicStagebase1 without overriding Button1/Button2
+    // hover/decide scale animations (1.00 -> 1.15 -> 1.00 -> 1.05 -> 1.00).
+    //   Row 1 (BackUp):   y = +40.0  -> local +53.333f  (+66.4 .. +13.6)
+    //   Row 2 (BackDown): y = -23.0  -> local -30.667f  (+3.4  .. -49.4)
+    //   Row 3 (Extra):    y = -86.0  -> local -114.667f (-59.6 .. -112.4)
+    const f32 cPauseBtnGroupScale = 0.75f;
+    const f32 cBackUpLocalY = 40.0f / cPauseBtnGroupScale;
+    const f32 cBackDownLocalY = -23.0f / cPauseBtnGroupScale;
+    const f32 cExtraRowLocalY = -86.0f / cPauseBtnGroupScale;
+    const f32 cExtraPlusLocalX = 90.2f; // (76+64)*1.10*0.75 = 115.5 wide, 19.8 gap -> outer edges +/-125.4 (clear even at 1.15x hover)
+    const f32 cExtraPlusCenterW = 76.0f;
+    const f32 cExtraPlusCapX = cExtraPlusCenterW * 0.5f;
+    const f32 cExtraPlusBoxW = 140.0f;
+
+    void setPaneWidth(LayoutActor* pActor, const char* pName, f32 width) {
+        nw4r::lyt::Pane* pPane = pActor->getLayoutManager()->getPane(pName);
+        if (pPane != nullptr) {
+            pPane->mSize.width = width;
+        }
+    }
+
+    void setPanePosXY(LayoutActor* pActor, const char* pName, f32 x, f32 y) {
+        nw4r::lyt::Pane* pPane = pActor->getLayoutManager()->getPane(pName);
+        if (pPane != nullptr) {
+            pPane->mTranslate.x = x;
+            pPane->mTranslate.y = y;
+        }
+    }
+
+    void setPanePosX(LayoutActor* pActor, const char* pName, f32 x) {
+        nw4r::lyt::Pane* pPane = pActor->getLayoutManager()->getPane(pName);
+        if (pPane != nullptr) {
+            pPane->mTranslate.x = x;
+        }
+    }
+
+    void narrowButtonPane(LayoutActor* pActor, const char* pSuffix) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "BoxButton%s", pSuffix);
+        setPaneWidth(pActor, buf, cExtraPlusBoxW);
+        snprintf(buf, sizeof(buf), "Txt%s", pSuffix);
+        setPaneWidth(pActor, buf, cExtraPlusBoxW);
+        snprintf(buf, sizeof(buf), "Sha%s", pSuffix);
+        setPaneWidth(pActor, buf, cExtraPlusBoxW);
+
+        static const char* const kCenters[4] = {"ShaCButton", "PicCFrame", "PicCButton", "PicCShine"};
+        static const char* const kRights[4]  = {"ShaRButton", "PicRFrame", "PicRButton", "PicRShine"};
+        static const char* const kLefts[4]   = {"ShaLButton", "PicLFrame", "PicLButton", "PicLShine"};
+        for (s32 i = 0; i < 4; i++) {
+            snprintf(buf, sizeof(buf), "%s%s", kCenters[i], pSuffix);
+            setPaneWidth(pActor, buf, cExtraPlusCenterW);
+            snprintf(buf, sizeof(buf), "%s%s", kRights[i], pSuffix);
+            setPanePosX(pActor, buf, cExtraPlusCapX);
+            snprintf(buf, sizeof(buf), "%s%s", kLefts[i], pSuffix);
+            setPanePosX(pActor, buf, -cExtraPlusCapX);
+        }
+    }
+
+    class PauseMenuExtraButtons : public LayoutActor {
+    public:
+        PauseMenuExtraButtons()
+            : LayoutActor("PauseMenuExtra", true), mBtnSettings(nullptr), mBtnWarp(nullptr) {
+        }
+
+        virtual void init(const JMapInfoIter&) {
+            initLayoutManager("PauseMenu", 1);
+            MR::hidePaneRecursive(this, "BG");
+            MR::hidePaneRecursive(this, "PicStagebase");
+            MR::hidePaneRecursive(this, "PicStagebase1");
+            MR::hidePaneRecursive(this, "Stars");
+            MR::hidePaneRecursive(this, "Counter");
+            MR::hidePaneRecursive(this, "LetterButton");
+
+            setPanePosXY(this, "BackButton", 0.0f, 0.0f);
+            MR::setPaneScale(this, cPauseBtnGroupScale, cPauseBtnGroupScale, "BackButton");
+
+            mBtnSettings = new ButtonPaneController(this, "NBackUp", "BoxButton1", 0, true);
+            mBtnSettings->_22 = false;
+            MR::setTextBoxMessageRecursive(this, "NBackUp", L"Settings");
+
+            if (port_is_plus_edition()) {
+                mBtnWarp = new ButtonPaneController(this, "NBackDown", "BoxButton2", 0, true);
+                mBtnWarp->_22 = false;
+                MR::setTextBoxMessageRecursive(this, "NBackDown", L"Warp");
+                narrowButtonPane(this, "1");
+                narrowButtonPane(this, "2");
+                setPanePosXY(this, "BackUp", -cExtraPlusLocalX, cExtraRowLocalY);
+                setPanePosXY(this, "BackDown", cExtraPlusLocalX, cExtraRowLocalY);
+            } else {
+                MR::hidePaneRecursive(this, "NBackDown");
+                setPanePosXY(this, "BackUp", 0.0f, cExtraRowLocalY);
+            }
+
+            MR::connectToSceneLayoutOnPauseMovementCalcAnim(this);
+        }
+
+        virtual void control() {
+            if (mBtnSettings != nullptr) {
+                mBtnSettings->update();
+            }
+            if (mBtnWarp != nullptr) {
+                mBtnWarp->update();
+            }
+        }
+
+        void appearButtons() {
+            LayoutActor::appear();
+            if (mBtnSettings != nullptr) {
+                mBtnSettings->appear();
+            }
+            if (mBtnWarp != nullptr) {
+                mBtnWarp->appear();
+            }
+        }
+
+        void disappearButtons() {
+            if (mBtnSettings != nullptr) {
+                mBtnSettings->disappear();
+            }
+            if (mBtnWarp != nullptr) {
+                mBtnWarp->disappear();
+            }
+        }
+
+        void forceToWait() {
+            if (mBtnSettings != nullptr) {
+                mBtnSettings->forceToWait();
+            }
+            if (mBtnWarp != nullptr) {
+                mBtnWarp->forceToWait();
+            }
+        }
+
+        bool isAppearing() const {
+            return (mBtnSettings != nullptr && mBtnSettings->isAppearing()) ||
+                   (mBtnWarp != nullptr && mBtnWarp->isAppearing());
+        }
+
+        bool isHidden() const {
+            return (mBtnSettings == nullptr || mBtnSettings->isHidden()) &&
+                   (mBtnWarp == nullptr || mBtnWarp->isHidden());
+        }
+
+        bool isPointingTrigger() const {
+            return (mBtnSettings != nullptr && mBtnSettings->isPointingTrigger()) ||
+                   (mBtnWarp != nullptr && mBtnWarp->isPointingTrigger());
+        }
+
+        bool trySelect() {
+            if (mBtnSettings != nullptr && mBtnSettings->trySelect()) {
+                return true;
+            }
+            if (mBtnWarp != nullptr && mBtnWarp->trySelect()) {
+                return true;
+            }
+            return false;
+        }
+
+        bool isSelected() const {
+            return (mBtnSettings != nullptr && mBtnSettings->mIsSelected) ||
+                   (mBtnWarp != nullptr && mBtnWarp->mIsSelected);
+        }
+
+        bool isTimingForSelectedSe() const {
+            return (mBtnSettings != nullptr && mBtnSettings->mIsSelected && mBtnSettings->isTimingForSelectedSe()) ||
+                   (mBtnWarp != nullptr && mBtnWarp->mIsSelected && mBtnWarp->isTimingForSelectedSe());
+        }
+
+        bool isDecidedWait() const {
+            return (mBtnSettings != nullptr && mBtnSettings->mIsSelected && mBtnSettings->isDecidedWait()) ||
+                   (mBtnWarp != nullptr && mBtnWarp->mIsSelected && mBtnWarp->isDecidedWait());
+        }
+
+        int selectedAction() const {
+            if (mBtnWarp != nullptr && mBtnWarp->mIsSelected) {
+                return 1; // Warp
+            }
+            return 0; // Settings
+        }
+
+        ButtonPaneController* mBtnSettings;
+        ButtonPaneController* mBtnWarp;
+    };
+
+    struct ExtraSlot {
+        const PauseMenu* owner;
+        PauseMenuExtraButtons* extra;
+    };
+    ExtraSlot sExtraSlots[4] = {};
+
+    PauseMenuExtraButtons* getExtra(const PauseMenu* owner) {
+        for (s32 i = 0; i < 4; i++) {
+            if (sExtraSlots[i].owner == owner) {
+                return sExtraSlots[i].extra;
+            }
+        }
+        return nullptr;
+    }
+
+    void setExtra(const PauseMenu* owner, PauseMenuExtraButtons* extra) {
+        for (s32 i = 0; i < 4; i++) {
+            if (sExtraSlots[i].owner == owner) {
+                sExtraSlots[i].extra = extra;
+                return;
+            }
+        }
+        for (s32 i = 0; i < 4; i++) {
+            if (sExtraSlots[i].owner == nullptr) {
+                sExtraSlots[i].owner = owner;
+                sExtraSlots[i].extra = extra;
+                return;
+            }
+        }
+        sExtraSlots[0].owner = owner;
+        sExtraSlots[0].extra = extra;
+    }
 #endif
 
     bool isInvalidBackAstroDome() {
@@ -78,12 +300,16 @@ void PauseMenu::init(const JMapInfoIter& rIter) {
     _24 = new ButtonPaneController(this, "NBackDown", "BoxButton2", 0, true);
     _24->_22 = false;
 #ifdef TARGET_PC
-    MR::setFollowPos(&cBackUpOffset, this, "NBackUp");
-    MR::setFollowTypeAdd(this, "NBackUp");
-    MR::setFollowPos(&cBackDownOffset, this, "NBackDown");
-    MR::setFollowTypeAdd(this, "NBackDown");
-    MR::setPaneScale(this, 0.80f, 0.80f, "BackUp");
-    MR::setPaneScale(this, 0.80f, 0.80f, "BackDown");
+    // Scale the parent BackButton group uniformly (0.75x) and position BackUp/BackDown
+    // cleanly inside the open gap (+77 .. -123) without touching Button1/Button2 animations.
+    setPanePosXY(this, "BackButton", 0.0f, 0.0f);
+    MR::setPaneScale(this, cPauseBtnGroupScale, cPauseBtnGroupScale, "BackButton");
+    setPanePosXY(this, "BackUp", 0.0f, cBackUpLocalY);
+    setPanePosXY(this, "BackDown", 0.0f, cBackDownLocalY);
+
+    PauseMenuExtraButtons* pExtra = new PauseMenuExtraButtons();
+    pExtra->initWithoutIter();
+    setExtra(this, pExtra);
 #endif
 
     MR::setTextBoxGameMessageRecursive(this, "NBackDown", ::isInvalidBackAstroDome() ? "PauseMenu_ButtonEndGame" : "PauseMenu_ButtonBackAstroDome");
@@ -152,6 +378,11 @@ void PauseMenu::appear() {
     if (MR::isOnLuigiHiding()) {
         _38->appear();
     }
+#ifdef TARGET_PC
+    if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+        pExtra->appearButtons();
+    }
+#endif
 
     setNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
     LayoutActor::appear();
@@ -179,6 +410,13 @@ void PauseMenu::appear() {
 
 void PauseMenu::draw() const {
     LayoutActor::draw();
+#ifdef TARGET_PC
+    if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+        if (!MR::isDead(pExtra)) {
+            pExtra->draw();
+        }
+    }
+#endif
 
     if (mLuigiLetter != nullptr) {
         mLuigiLetter->draw();
@@ -188,6 +426,9 @@ void PauseMenu::draw() const {
 void PauseMenu::kill() {
     LayoutActor::kill();
 #ifdef TARGET_PC
+    if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+        pExtra->kill();
+    }
     port_vr_pause_menu(0);
 #endif
 
@@ -212,9 +453,7 @@ void PauseMenu::control() {
 
     mStageTitleOffset.y = 39.0f;
 #ifdef TARGET_PC
-    MR::setPaneScale(this, 0.80f, 0.80f, "BackUp");
-    MR::setPaneScale(this, 0.80f, 0.80f, "BackDown");
-    // The VR/mobile layer shows its matching 3rd-row Settings button while the buttons take input.
+    // Report pause-menu selecting state so mobile hides virtual controls and uses direct tap.
     port_vr_pause_menu(isNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting)));
 #endif
 }
@@ -286,11 +525,26 @@ void PauseMenu::forceToWaitAllButton() {
     if (!b) {
         _38->forceToWait();
     }
+#ifdef TARGET_PC
+    if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+        pExtra->forceToWait();
+    }
+#endif
 }
 
 void PauseMenu::exeSelecting() {
+#ifdef TARGET_PC
+    if (port_is_settings_open()) {
+        return;
+    }
+    PauseMenuExtraButtons* pExtra = getExtra(this);
+#endif
     bool isPointingTrigger = _20->isPointingTrigger() || (_24 != nullptr && _24->isPointingTrigger()) ||
-                             (!(_38 == nullptr || _38->isHidden()) && _38->isPointingTrigger());
+                             (!(_38 == nullptr || _38->isHidden()) && _38->isPointingTrigger())
+#ifdef TARGET_PC
+                             || (pExtra != nullptr && pExtra->isPointingTrigger())
+#endif
+                             ;
 
     if (isPointingTrigger) {
         MR::startSystemSE("SE_SY_SELECT_PAUSE_ITEM", -1, -1);
@@ -298,13 +552,21 @@ void PauseMenu::exeSelecting() {
 
     bool isLetterHidden;
 
-    if (_20->trySelect() || (_24 != nullptr && _24->trySelect()) || (!(isLetterHidden = (_38 == nullptr || _38->isHidden())) && _38->trySelect())) {
+    if (_20->trySelect() || (_24 != nullptr && _24->trySelect()) || (!(isLetterHidden = (_38 == nullptr || _38->isHidden())) && _38->trySelect())
+#ifdef TARGET_PC
+        || (pExtra != nullptr && pExtra->trySelect())
+#endif
+    ) {
         setNerve(GET_NERVE(PauseMenu, PauseMenuNrvDecided));
         return;
     }
 
     bool isAnimStopped = isPaneAnimStoppedWithoutButton() && !_20->isAppearing() && (_24 == nullptr || !_24->isAppearing()) &&
-                         ((_38 == nullptr || _38->isHidden()) || !_38->isAppearing());
+                         ((_38 == nullptr || _38->isHidden()) || !_38->isAppearing())
+#ifdef TARGET_PC
+                         && (pExtra == nullptr || !pExtra->isAppearing())
+#endif
+                         ;
 
     if (isAnimStopped && (MR::testCorePadTriggerPlus(0) || MR::testCorePadTriggerMinus(0)
 #ifdef TARGET_PC
@@ -353,6 +615,21 @@ void PauseMenu::exeDecided() {
                 setNerve(GET_NERVE(PauseMenu, PauseMenuNrvLuigiLetter));
             }
         }
+#ifdef TARGET_PC
+        else if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+            if (pExtra->isSelected()) {
+                if (pExtra->isTimingForSelectedSe()) {
+                    MR::startSystemSE("SE_SY_DECIDE_1P", -1, -1);
+                    MR::startCSSound("CS_CLICK_CLOSE", nullptr, 0);
+                }
+                if (pExtra->isDecidedWait()) {
+                    port_open_settings_from_pause(pExtra->selectedAction());
+                    forceToWaitAllButton();
+                    setNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -373,10 +650,19 @@ void PauseMenu::exeDisappear() {
         if (!b) {
             _38->disappear();
         }
+#ifdef TARGET_PC
+        if (PauseMenuExtraButtons* pExtra = getExtra(this)) {
+            pExtra->disappearButtons();
+        }
+#endif
     }
 
     if (isPaneAnimStoppedWithoutButton() && _20->isHidden() && (_24 == nullptr || _24->isHidden())) {
         bool b = _38 == nullptr || _38->isHidden();
+#ifdef TARGET_PC
+        PauseMenuExtraButtons* pExtra = getExtra(this);
+        b = b && (pExtra == nullptr || pExtra->isHidden());
+#endif
 
         if (b) {
             kill();

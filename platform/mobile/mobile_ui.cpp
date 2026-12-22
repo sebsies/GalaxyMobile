@@ -388,6 +388,19 @@ void main() {
         if (a <= 0.002) discard;
         FragColor = vec4(vColor.rgb, a);
         return;
+    } else if (mode > 12.5 && mode < 13.5) {
+        // Mode 13: Exact NW4R/GX 2-stage button/frame/window TEV combiner (pausemenu.brlyt):
+        //   tev[0]: mix(uTevBlack, vColor.rgb, t.r), alpha = t.a * vColor.a
+        //   tev[1]: clamp(tev0 * vertMulScale2, 0.0, 1.0)
+        //   vertMulScale2 is interpolated per-vertex in vParams.yzw (reproducing the iconic
+        //   glossy white top reflection, icy blue mid sheen, neon cyan rim & dark bottom bevel!).
+        vec4 t = texture(uFontTex, vUv);
+        float a = t.a * vColor.a;
+        if (a <= 0.002) discard;
+        vec3 tev0 = mix(uTevBlack, vColor.rgb, t.r);
+        vec3 col = clamp(tev0 * vParams.yzw, 0.0, 1.0);
+        FragColor = vec4(col, a);
+        return;
     } else {
         // Mode 0: Rounded rectangle with exact aspect ratio
         if (param > 0.0) {
@@ -671,6 +684,16 @@ void UIOverlay::openSettings() {
     mSettingsOpen = true;
     mLastStatusProbeNs = 0;
     mDirty = true;
+}
+
+void UIOverlay::openWarpView() {
+    openSettings();
+    if (mPlusEdition) {
+        mWarpMenuOpen = true;
+        mWarpScrollY = 0.0f;
+        mWarpScrollTarget = 0.0f;
+        mDirty = true;
+    }
 }
 
 bool UIOverlay::handleBackButton() {
@@ -1029,49 +1052,13 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             return true;
         }
 
-        // 2. Real Pause Menu: matching 3rd-row Settings (+ Warp in Plus) at exact canvas Y = -89
-        //    plus direct mobile tap on SMG's real Back to Game / Return to Observatory buttons!
-        if (hud.pauseMenuSelecting) {
+        // 2. Real Pause Menu: Settings (and Warp in Plus) are now REAL PauseMenu.arc LayoutActor buttons
+        //    inside PauseMenu.cpp — route ALL touches directly to Nintendo's Star Pointer & tap-to-click!
+        // 3. All other SMG interactive UI menus (File Select, Scenario Select, Yes/No, Galaxy Map, Picture Book, etc.):
+        //    Already render Nintendo's real native BackButton.arc (including PictureBookCloseButton).
+        if (hud.pauseMenuSelecting || hud.inMenuMode) {
             resetLiveTouchState();
-            float effVpW = (vpW > 0) ? (float)vpW : w;
-            float effVpH = (vpH > 0) ? (float)vpH : h;
-            float pxPerUnit = effVpH / 456.0f;
-            float pCx = (float)vpX + effVpW * 0.5f;
-            float pCy = (float)vpY + effVpH * 0.5f;
-            float rowW = 267.5f * pxPerUnit;
-            float rowH = 56.3f * pxPerUnit;
-            float pY0 = pCy + 89.0f * pxPerUnit - rowH * 0.5f;
-            float pY1 = pY0 + rowH;
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-                if (py >= pY0 - 6.0f * pxPerUnit && py <= pY1 + 6.0f * pxPerUnit) {
-                    if (mPlusEdition) {
-                        float gap = 14.0f * pxPerUnit;
-                        float halfW = (rowW - gap) * 0.5f;
-                        float x0 = pCx - rowW * 0.5f;
-                        float wx0 = x0 + halfW + gap;
-                        if (px >= x0 - 4.0f && px <= x0 + halfW + 4.0f) {
-                            mBtnCfgPressed = true;
-                            openSettings();
-                            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                            return true;
-                        }
-                        if (px >= wx0 - 4.0f && px <= wx0 + halfW + 4.0f) {
-                            mBtnWarpPressed = true;
-                            openSettings();
-                            mWarpMenuOpen = true;
-                            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                            return true;
-                        }
-                    } else {
-                        float x0 = pCx - rowW * 0.5f;
-                        if (px >= x0 - 4.0f && px <= x0 + rowW + 4.0f) {
-                            mBtnCfgPressed = true;
-                            openSettings();
-                            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                            return true;
-                        }
-                    }
-                }
                 mapToPointer(px, py);
                 mMenuTouchActive = true;
                 mMenuPendingClick = true;
@@ -1098,70 +1085,8 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             }
             if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
                 mBtnCfgPressed = false;
+                mBtnBackPressed = false;
                 mBtnWarpPressed = false;
-                if (action == AMOTION_EVENT_ACTION_UP && mMenuTouchActive && mMenuPendingClick &&
-                    (now - mMenuTouchDownNs) < 700000000LL) {
-                    int64_t elapsed = now - mMenuTouchDownNs;
-                    int64_t dwell = std::max<int64_t>(0, 50000000LL - elapsed);
-                    scheduleMenuPulse(0x0800u, dwell, 100000000LL);
-                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                }
-                mMenuTouchActive = false;
-                mMenuPendingClick = false;
-                mMenuTouchPointerId = -1;
-                pad.pointerValid = 1;
-                pad.pointerX = mPointerX;
-                pad.pointerY = mPointerY;
-                return true;
-            }
-            return true;
-        }
-
-        // 3. All other SMG interactive UI menus (File Select, Scenario Select, Yes/No, Galaxy Map, Picture Book, etc.):
-        // Hide virtual controls and tap directly on buttons like a native mobile game!
-        // Only show our fallback BackButton.arc replica on PictureBook (mode 9); every other menu
-        // already renders Nintendo's real native BackButton.arc.
-        if (hud.inMenuMode) {
-            resetLiveTouchState();
-            bool needFallbackBack = (hud.pointerMode == 9);
-            float backW = 136.0f * uiScale;
-            float backH = 44.0f * uiScale;
-            float backX0 = 24.0f * uiScale;
-            float backY0 = h - backH - 20.0f * uiScale;
-            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-                if (needFallbackBack &&
-                    px >= backX0 - 6.0f * uiScale && px <= backX0 + backW + 6.0f * uiScale &&
-                    py >= backY0 - 6.0f * uiScale && py <= backY0 + backH + 6.0f * uiScale) {
-                    mBtnBackPressed = true;
-                    scheduleMenuPulse(0x0400u, 0, 110000000LL); // WPAD_BUTTON_B (Back / Cancel)
-                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                    return true;
-                }
-                mapToPointer(px, py);
-                mMenuTouchActive = true;
-                mMenuPendingClick = true;
-                mMenuTouchPointerId = pid;
-                mMenuTouchStartX = px;
-                mMenuTouchStartY = py;
-                mMenuTouchDownNs = now;
-                pad.pointerValid = 1;
-                pad.pointerX = mPointerX;
-                pad.pointerY = mPointerY;
-                pad.pointerDist = 2.0f;
-                return true;
-            }
-            if (action == AMOTION_EVENT_ACTION_MOVE && mMenuTouchActive) {
-                mapToPointer(px, py);
-                float dx = px - mMenuTouchStartX, dy = py - mMenuTouchStartY;
-                if (dx * dx + dy * dy > (26.0f * baseDpi) * (26.0f * baseDpi)) {
-                    mMenuPendingClick = false;
-                }
-                pad.pointerValid = 1;
-                pad.pointerX = mPointerX;
-                pad.pointerY = mPointerY;
-                return true;
-            }
-            if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
                 if (action == AMOTION_EVENT_ACTION_UP && mMenuTouchActive && mMenuPendingClick &&
                     (now - mMenuTouchDownNs) < 700000000LL) {
                     int64_t elapsed = now - mMenuTouchDownNs;
@@ -2419,15 +2344,17 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     mCurTevBR = 0.0f;
     mCurTevBG = 0.0f;
     mCurTevBB = 0.0f;
+    mCurAdditive = false;
 
-    auto setBatch = [&](unsigned int tex, float br, float bg, float bb) {
-        if (mBatches.empty() || mCurBatchTex != tex ||
+    auto setBatch = [&](unsigned int tex, float br, float bg, float bb, bool additive = false) {
+        if (mBatches.empty() || mCurBatchTex != tex || mCurAdditive != additive ||
             fabsf(mCurTevBR - br) > 0.002f || fabsf(mCurTevBG - bg) > 0.002f || fabsf(mCurTevBB - bb) > 0.002f) {
-            mBatches.push_back({tex, br, bg, bb, verts.size(), 0});
+            mBatches.push_back({tex, br, bg, bb, additive, verts.size(), 0});
             mCurBatchTex = tex;
             mCurTevBR = br;
             mCurTevBG = bg;
             mCurTevBB = bb;
+            mCurAdditive = additive;
         }
     };
 
@@ -2440,6 +2367,23 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         verts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
         verts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a, mode, param, aspect, extra});
+        mBatches.back().vertCount += 6;
+    };
+
+    auto pushGlowQuad = [&](unsigned int tex, float x0, float y0, float x1, float y1,
+                            float u0, float v0, float u1, float v1,
+                            const Color& bgCol, const Color& fgCol,
+                            float tr, float tg, float tb, float br, float bg, float bb,
+                            bool additive = false) {
+        if (!tex || x1 <= x0 || y1 <= y0) return;
+        setBatch(tex, fgCol.r, fgCol.g, fgCol.b, additive);
+        verts.push_back({x0, y0, u0, v0, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, tr, tg, tb});
+        verts.push_back({x1, y0, u1, v0, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, tr, tg, tb});
+        verts.push_back({x1, y1, u1, v1, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, br, bg, bb});
+
+        verts.push_back({x0, y0, u0, v0, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, tr, tg, tb});
+        verts.push_back({x1, y1, u1, v1, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, br, bg, bb});
+        verts.push_back({x0, y1, u0, v1, bgCol.r, bgCol.g, bgCol.b, bgCol.a, 13.0f, br, bg, bb});
         mBatches.back().vertCount += 6;
     };
 
@@ -3068,9 +3012,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     }
 
     // -------------------------------------------------------------
-    // Exact 4-Layer Nintendo Wii Button & 9-Slice Window Primitives
+    // Exact Nintendo Wii Button & 9-Slice Window Primitives
     // (Matches PauseMenu.arc/pausemenu.brlyt, BackButton.arc/backbutton.brlyt,
-    //  and SysInfoWindow.arc/mysysinfowindow.tpl pixel-for-pixel!)
+    //  and SysInfoWindow.arc/sysinfowindow.brlyt 2-stage TEV shaders:
+    //  tev0 = mix(fg, bg, I), tev1 = clamp(tev0 * vc * 2.0, 0, 1) + additive PicShine!)
     // -------------------------------------------------------------
     auto drawCap6Alpha = [&](float x0, float y0, float x1, float y1, smg_ui::TexId texId, const Color& col) -> bool {
         if (!hasSmgAssets || !smg.hasTex(texId)) return false;
@@ -3080,7 +3025,6 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         if (bw <= 1.0f || bh <= 1.0f) return false;
         float capW = std::min(bh * 0.5f, bw * 0.5f);
         float my = (y0 + y1) * 0.5f;
-        // Mode 12 = alpha-only silhouette tint (exact Wii Frame/Button/Shadow layer recipe!)
         drawSmgTexQuad(ti.glTex, x0, y0, x0 + capW, my, 0.0f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0, 0, 0, 1));
         if (x1 - capW > x0 + capW) {
             drawSmgTexQuad(ti.glTex, x0 + capW, y0, x1 - capW, my, 0.96f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0, 0, 0, 1));
@@ -3094,31 +3038,91 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         return true;
     };
 
+    auto drawCap6Glow = [&](float x0, float y0, float x1, float y1, smg_ui::TexId texId,
+                            const Color& fgCol, const Color& bgCol,
+                            float tr, float tg, float tb, float br, float bg, float bb,
+                            bool additive = false) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(texId)) return false;
+        const auto& ti = smg.tex(texId);
+        float bw = x1 - x0;
+        float bh = y1 - y0;
+        if (bw <= 1.0f || bh <= 1.0f) return false;
+        float capW = std::min(bh * 0.5f, bw * 0.5f);
+        float my = (y0 + y1) * 0.5f;
+        float mr = (tr + br) * 0.5f, mg = (tg + bg) * 0.5f, mb = (tb + bb) * 0.5f;
+        // Top half (vc interpolates top -> mid)
+        pushGlowQuad(ti.glTex, x0, y0, x0 + capW, my, 0.0f, 0.0f, 1.0f, 1.0f, bgCol, fgCol, tr, tg, tb, mr, mg, mb, additive);
+        if (x1 - capW > x0 + capW) {
+            pushGlowQuad(ti.glTex, x0 + capW, y0, x1 - capW, my, 0.99f, 0.0f, 1.0f, 1.0f, bgCol, fgCol, tr, tg, tb, mr, mg, mb, additive);
+        }
+        pushGlowQuad(ti.glTex, x1 - capW, y0, x1, my, 1.0f, 0.0f, 0.0f, 1.0f, bgCol, fgCol, tr, tg, tb, mr, mg, mb, additive);
+        // Bottom half (vc interpolates mid -> bottom)
+        pushGlowQuad(ti.glTex, x0, my, x0 + capW, y1, 0.0f, 1.0f, 1.0f, 0.0f, bgCol, fgCol, mr, mg, mb, br, bg, bb, additive);
+        if (x1 - capW > x0 + capW) {
+            pushGlowQuad(ti.glTex, x0 + capW, my, x1 - capW, y1, 0.99f, 1.0f, 1.0f, 0.0f, bgCol, fgCol, mr, mg, mb, br, bg, bb, additive);
+        }
+        pushGlowQuad(ti.glTex, x1 - capW, my, x1, y1, 1.0f, 1.0f, 0.0f, 0.0f, bgCol, fgCol, mr, mg, mb, br, bg, bb, additive);
+        return true;
+    };
+
     auto drawWiiBtn4 = [&](float x0, float y0, float x1, float y1, float borderPx,
                            const Color& rim, const Color& fill, float alpha,
-                           bool shadow = true, bool pressed = false) {
-        float scP = pressed ? 0.96f : 1.0f;
+                           bool shadow = true, bool pressed = false, bool shine = false) {
+        float scP = pressed ? 1.05f : 1.0f; // Classic Wii press/hover swell (pausemenu.brlyt 1.00 -> 1.15)
         float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
         float hw = (x1 - x0) * 0.5f * scP, hh = (y1 - y0) * 0.5f * scP;
         float ax0 = cx - hw, ay0 = cy - hh, ax1 = cx + hw, ay1 = cy + hh;
-        float bp = borderPx * scP;
+        float bh = ay1 - ay0;
+        // Exact pausemenu.brlyt PicFrame expansion (1.10x vertical + matching horizontal rim)
+        float fy = std::max(borderPx * scP, bh * 0.05f);
+        float fx = fy * 1.10f;
         Color cRim = {rim.r, rim.g, rim.b, rim.a * alpha};
         Color cFill = {fill.r, fill.g, fill.b, fill.a * alpha};
+
+        // Exact pausemenu.brlyt vertex color * 2.0 (GX_CS_SCALE_2):
+        //   Wait state:   TOP (150,200,255)*2  -> BOT (60,65,70)*2
+        //   Hover/Active: TOP (50,60,70)*2     -> BOT (130,170,210)*2 (bottom cyan glow flip!)
+        bool isWhiteFill = (fill.r > 0.85f && fill.g > 0.85f && fill.b > 0.85f);
+        float tr, tg, tb, br, bg, bb;
+        if (pressed) {
+            tr = 0.58f; tg = 0.72f; tb = 0.88f;
+            br = 1.08f; bg = 1.38f; bb = 1.72f;
+        } else if (isWhiteFill) {
+            tr = 1.176f; tg = 1.569f; tb = 2.000f;
+            br = 0.471f; bg = 0.510f; bb = 0.549f;
+        } else {
+            // Glossy colored Wii pill (active tab, segment, primary CTA, Mario/Luigi, Gold)
+            tr = 1.24f; tg = 1.34f; tb = 1.48f;
+            br = 0.62f; bg = 0.70f; bb = 0.84f;
+        }
+
         if (hasSmgAssets && smg.hasTex(smg_ui::TEX_BTN_A)) {
             if (shadow) {
-                float sy = 3.5f * uiScale;
-                drawCap6Alpha(ax0, ay0 + sy, ax1, ay1 + sy, smg_ui::TEX_BTN_A, rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha));
+                float sy = std::max(2.5f * uiScale, bh * (6.0f / 64.0f));
+                float shx = hw * 0.035f, shy = hh * 0.05f;
+                drawCap6Alpha(ax0 - shx, ay0 + sy - shy, ax1 + shx, ay1 + sy + shy,
+                              smg_ui::TEX_BTN_A, rgba(0.0f, 0.0f, 0.0f, 0.24f * alpha));
             }
-            if (pressed) {
-                drawCap6Alpha(ax0 - bp - 2.0f, ay0 - bp - 2.0f, ax1 + bp + 2.0f, ay1 + bp + 2.0f, smg_ui::TEX_BTN_A, rgba(0.0f, 0.95f, 1.0f, 0.35f * alpha));
+            // Layer 2: PicFrame (exact scale 1.10, fg=rim, bg=white, Mode 13 gloss & bevel!)
+            Color frameBg = rgba(1.0f, 1.0f, 1.0f, alpha);
+            drawCap6Glow(ax0 - fx, ay0 - fy, ax1 + fx, ay1 + fy, smg_ui::TEX_BTN_A,
+                         cRim, frameBg, tr, tg, tb, br, bg, bb, false);
+            // Layer 3: PicButton (exact inner capsule, fg=rim, bg=fill, Mode 13 gloss & bevel!)
+            drawCap6Glow(ax0, ay0, ax1, ay1, smg_ui::TEX_BTN_A,
+                         cRim, cFill, tr, tg, tb, br, bg, bb, false);
+            // Layer 4: Additive PicShine cyan glow wave (blendMode=[1,4,1,3] from pausemenu.brlyt!)
+            if (pressed || shine) {
+                float shA = pressed ? 0.42f : 0.14f;
+                Color cShine = rgba(0.0f, 1.0f, 1.0f, shA * alpha);
+                drawCap6Glow(ax0 - fx * 0.6f, ay0 - fy * 0.6f, ax1 + fx * 0.6f, ay1 + fy * 0.6f,
+                             smg_ui::TEX_BTN_A, cShine, cShine, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
             }
-            drawCap6Alpha(ax0 - bp, ay0 - bp, ax1 + bp, ay1 + bp, smg_ui::TEX_BTN_A, cRim);
-            drawCap6Alpha(ax0, ay0, ax1, ay1, smg_ui::TEX_BTN_A, cFill);
         } else {
             float r = hh;
-            if (shadow) drawRoundRect(ax0, ay0 + 3.0f * uiScale, ax1, ay1 + 3.0f * uiScale, r, rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha));
-            drawRoundRect(ax0 - bp, ay0 - bp, ax1 + bp, ay1 + bp, r + bp, cRim);
+            if (shadow) drawRoundRect(ax0, ay0 + 3.0f * uiScale, ax1, ay1 + 3.0f * uiScale, r, rgba(0.0f, 0.0f, 0.0f, 0.26f * alpha));
+            drawRoundRect(ax0 - fx, ay0 - fy, ax1 + fx, ay1 + fy, r + fy, cRim);
             drawRoundRect(ax0, ay0, ax1, ay1, r, cFill);
+            drawRoundRect(ax0 + hh * 0.3f, ay0 + 2.0f, ax1 - hh * 0.3f, cy, hh * 0.45f, rgba(1.0f, 1.0f, 1.0f, 0.32f * alpha));
         }
     };
 
@@ -3152,9 +3156,28 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         Color cRim = {rim.r, rim.g, rim.b, rim.a * alpha};
         Color cFill = {fill.r, fill.g, fill.b, fill.a * alpha};
         if (hasSmgAssets && smg.hasTex(smg_ui::TEX_SYS_WINDOW)) {
-            drawWin9Alpha(x0, y0 + 3.5f * uiScale, x1, y1 + 3.5f * uiScale, cs, rgba(0.0f, 0.0f, 0.0f, 0.22f * alpha));
-            drawWin9Alpha(x0 - bp, y0 - bp, x1 + bp, y1 + bp, cs + bp, cRim);
-            drawWin9Alpha(x0, y0, x1, y1, cs, cFill);
+            const auto& ti = smg.tex(smg_ui::TEX_SYS_WINDOW);
+            float bw = x1 - x0, bh = y1 - y0;
+            float c = std::min(cs, std::min(bw * 0.5f, bh * 0.5f));
+            drawWin9Alpha(x0, y0 + 4.0f * uiScale, x1, y1 + 4.0f * uiScale, cs, rgba(0.0f, 0.0f, 0.0f, 0.24f * alpha));
+            // Real 9-slice SysInfoWindow Mode 13 bevel + soft pearl sheen (top -> bottom)
+            float tr = 1.05f, tg = 1.08f, tb = 1.14f;
+            float br = 0.90f, bg = 0.94f, bb = 0.98f;
+            pushGlowQuad(ti.glTex, x0, y0, x0 + c, y0 + c, 0.0f, 0.0f, 1.0f, 1.0f, cFill, cRim, tr, tg, tb, tr, tg, tb);
+            pushGlowQuad(ti.glTex, x1 - c, y0, x1, y0 + c, 1.0f, 0.0f, 0.0f, 1.0f, cFill, cRim, tr, tg, tb, tr, tg, tb);
+            pushGlowQuad(ti.glTex, x0, y1 - c, x0 + c, y1, 0.0f, 1.0f, 1.0f, 0.0f, cFill, cRim, br, bg, bb, br, bg, bb);
+            pushGlowQuad(ti.glTex, x1 - c, y1 - c, x1, y1, 1.0f, 1.0f, 0.0f, 0.0f, cFill, cRim, br, bg, bb, br, bg, bb);
+            if (x1 - c > x0 + c) {
+                pushGlowQuad(ti.glTex, x0 + c, y0, x1 - c, y0 + c, 0.96f, 0.0f, 1.0f, 1.0f, cFill, cRim, tr, tg, tb, tr, tg, tb);
+                pushGlowQuad(ti.glTex, x0 + c, y1 - c, x1 - c, y1, 0.96f, 1.0f, 1.0f, 0.0f, cFill, cRim, br, bg, bb, br, bg, bb);
+            }
+            if (y1 - c > y0 + c) {
+                pushGlowQuad(ti.glTex, x0, y0 + c, x0 + c, y1 - c, 0.0f, 0.96f, 1.0f, 1.0f, cFill, cRim, tr, tg, tb, br, bg, bb);
+                pushGlowQuad(ti.glTex, x1 - c, y0 + c, x1, y1 - c, 1.0f, 0.96f, 0.0f, 1.0f, cFill, cRim, tr, tg, tb, br, bg, bb);
+            }
+            if (x1 - c > x0 + c && y1 - c > y0 + c) {
+                pushGlowQuad(ti.glTex, x0 + c, y0 + c, x1 - c, y1 - c, 0.96f, 0.96f, 1.0f, 1.0f, cFill, cRim, tr, tg, tb, br, bg, bb);
+            }
         } else {
             drawRoundRect(x0, y0 + 3.5f * uiScale, x1, y1 + 3.5f * uiScale, cs, rgba(0.0f, 0.0f, 0.0f, 0.22f * alpha));
             drawRoundRect(x0 - bp, y0 - bp, x1 + bp, y1 + bp, cs + bp, cRim);
@@ -3247,68 +3270,24 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     if (fabsf(mTitleBtnAnim - tgtTitle) < 0.01f) mTitleBtnAnim = tgtTitle;
     else mDirty = true;
 
-    // 1. Title Screen: clean 4-layer Wii Settings button (top-right, no tacky icon!)
+    // 1. Title Screen: clean 4-layer glossy Wii Settings button (top-right, no icon!)
     if (mTitleBtnAnim > 0.02f && mDrawerAnim < 0.95f) {
         float btnW = 148.0f * uiScale;
         float btnH = 44.0f * uiScale;
         float bx1 = w - 24.0f * uiScale;
         float bx0 = bx1 - btnW;
         float by0 = 20.0f * uiScale;
-        drawWiiBtn4(bx0, by0, bx1, by0 + btnH, 2.8f * uiScale,
+        drawWiiBtn4(bx0, by0, bx1, by0 + btnH, 2.6f * uiScale,
                     rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
-                    mTitleBtnAnim, true, mBtnCfgPressed);
+                    mTitleBtnAnim, true, mBtnCfgPressed, false);
+        drawText("Settings", (bx0 + bx1) * 0.5f, by0 + btnH * 0.5f + 6.5f * uiScale + 1.2f * uiScale, 0.42f * uiScale,
+                 rgba(0.0f, 0.0f, 0.0f, 0.20f * mTitleBtnAnim), 1);
         drawText("Settings", (bx0 + bx1) * 0.5f, by0 + btnH * 0.5f + 6.5f * uiScale, 0.42f * uiScale,
-                 rgba(0.31f, 0.31f, 0.31f, mTitleBtnAnim), 1);
+                 rgba(0.314f, 0.314f, 0.314f, mTitleBtnAnim), 1);
     }
-    // 2. Real Pause Menu: exact 3rd-row Wii button(s) directly under NBackUp & NBackDown!
-    //    Canvas height = 456, centered at vpX+vpW*0.5, vpY+vpH*0.5; row center Y = -89.0.
-    //    Matches PauseMenu.cpp uniform 0.80x scale (267.5 x 56.3 logical units).
-    if (mPauseBtnAnim > 0.02f && mDrawerAnim < 0.95f) {
-        float pxPerUnit = (float)vpH / 456.0f;
-        float pCx = (float)vpX + (float)vpW * 0.5f;
-        float pCy = (float)vpY + (float)vpH * 0.5f;
-        float rowW = 267.5f * pxPerUnit;
-        float rowH = 56.3f * pxPerUnit;
-        float pY0 = pCy + 89.0f * pxPerUnit - rowH * 0.5f;
-        float pY1 = pY0 + rowH;
-        float bPx = 3.0f * pxPerUnit;
-        float tScale = (21.6f * pxPerUnit) / 44.0f;
-        Color txtSh = rgba(0.0f, 0.0f, 0.0f, 0.20f * mPauseBtnAnim);
-        Color txtCol = rgba(0.314f, 0.314f, 0.314f, mPauseBtnAnim); // exact pausemenu.brlyt (80,80,80)!
-        if (mPlusEdition) {
-            float gap = 14.0f * pxPerUnit;
-            float halfW = (rowW - gap) * 0.5f;
-            float x0 = pCx - rowW * 0.5f;
-            float wx0 = x0 + halfW + gap;
-            drawWiiBtn4(x0, pY0, x0 + halfW, pY1, bPx,
-                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
-                        mPauseBtnAnim, true, mBtnCfgPressed);
-            drawText("Settings", x0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
-            drawText("Settings", x0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
-
-            drawWiiBtn4(wx0, pY0, wx0 + halfW, pY1, bPx,
-                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
-                        mPauseBtnAnim, true, mBtnWarpPressed);
-            drawText("Warp", wx0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
-            drawText("Warp", wx0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
-        } else {
-            float x0 = pCx - rowW * 0.5f;
-            drawWiiBtn4(x0, pY0, x0 + rowW, pY1, bPx,
-                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
-                        mPauseBtnAnim, true, mBtnCfgPressed);
-            drawText("Settings", pCx, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
-            drawText("Settings", pCx, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
-        }
-    }
-    // 3. Fallback BackButton.arc replica ONLY on PictureBook (mode 9) — all other SMG menus
-    //    (FileSelect, ScenarioSelect, Dome, GalaxyMap, Manual2P) already show Nintendo's real BackButton.arc!
-    if (mDrawerAnim < 0.95f && liveHud.inMenuMode && !liveHud.pauseMenuSelecting && !liveHud.onTitleScreen && liveHud.pointerMode == 9) {
-        float backW = 136.0f * uiScale;
-        float backH = 44.0f * uiScale;
-        float backX0 = 24.0f * uiScale;
-        float backY0 = h - backH - 20.0f * uiScale;
-        drawWiiBackBtn(backX0, backY0, backX0 + backW, backY0 + backH, "Back", 1.0f, mBtnBackPressed);
-    }
+    // Note: Pause Menu's Settings (+ Warp in Plus) button is now a REAL PauseMenu.arc LayoutActor
+    // inside decomp/src/Game/Screen/PauseMenu.cpp (exact glow/reflection, animations, SFX, cursor on top!),
+    // and PictureBook already renders Nintendo's real BackButton.arc via PictureBookCloseButton.cpp.
 
     // -------------------------------------------------------------
     // Draw Edit Layout Overlay
@@ -3447,7 +3426,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
         auto drawPillLabelBtn = [&](float x0, float y0, float x1, float y1, const char* label, bool active,
                                     const Color& rim, const Color& fill, const Color& txtCol, float txtScale = 0.34f) {
-            drawWiiBtn4(x0, y0, x1, y1, active ? 1.8f * uiScale : 1.6f * uiScale, rim, fill, oa, true, false);
+            drawWiiBtn4(x0, y0, x1, y1, active ? 1.8f * uiScale : 1.6f * uiScale, rim, fill, oa, true, false, active);
             Color tc = txtCol;
             tc.a *= oa;
             drawText(label, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f + 5.5f * uiScale, txtScale * uiScale, tc, 1);
@@ -4178,6 +4157,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)needBytes, verts.data());
 
     unsigned int boundTex = 0;
+    bool boundAdditive = false;
     for (const auto& b : mBatches) {
         if (b.vertCount == 0) continue;
         unsigned int tex = b.tex ? b.tex : mFontTex;
@@ -4185,10 +4165,17 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             glBindTexture(GL_TEXTURE_2D, tex);
             boundTex = tex;
         }
+        if (b.additive != boundAdditive) {
+            glBlendFunc(GL_SRC_ALPHA, b.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+            boundAdditive = b.additive;
+        }
         if (mTevBlackLoc >= 0) {
             glUniform3f(mTevBlackLoc, b.br, b.bg, b.bb);
         }
         glDrawArrays(GL_TRIANGLES, (GLint)b.startVert, (GLsizei)b.vertCount);
+    }
+    if (boundAdditive) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
     glBindVertexArray(0);

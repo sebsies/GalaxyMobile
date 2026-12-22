@@ -1006,6 +1006,17 @@ int32_t onInput(android_app* app, AInputEvent* event) {
     return 0;
 }
 
+static std::atomic<int> sPendingOpenFromPause{-1};
+static std::atomic<int> sSettingsOpenAtomic{0};
+
+extern "C" void port_open_settings_from_pause(int openWarp) {
+    sPendingOpenFromPause.store(openWarp ? 1 : 0, std::memory_order_release);
+}
+
+extern "C" int port_is_settings_open(void) {
+    return sSettingsOpenAtomic.load(std::memory_order_relaxed);
+}
+
 void syncPausedState(MobileApp& a) {
     bool shouldPause = a.appPaused || !a.windowReady;
     port_set_paused(shouldPause ? 1 : 0);
@@ -1319,6 +1330,15 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
         }
 
         // Advance direct-tap menu clicks (hover dwell -> A/B pulse -> release)
+        {
+            int pauseReq = sPendingOpenFromPause.exchange(-1, std::memory_order_acq_rel);
+            if (pauseReq == 1) {
+                mobile_ui::get().openWarpView();
+            } else if (pauseReq == 0) {
+                mobile_ui::get().openSettings();
+            }
+            sSettingsOpenAtomic.store(mobile_ui::get().isSettingsOpen() ? 1 : 0, std::memory_order_relaxed);
+        }
         mobile_ui::get().tickMenuTouch(a.touchPad, a.screenWidth, a.screenHeight);
 
         // Move Star Pointer smoothly from Right Joystick when enabled
