@@ -10,9 +10,71 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
 #include "Game/Util/TriggerChecker.hpp"
+#ifdef TARGET_PC
+#include "Game/Screen/LayoutManager.hpp"
+#include "Game/Util/MessageUtil.hpp"
+#include <nw4r/lyt/textBox.h>
+extern "C" int port_has_controller(void);
+#endif
 
 namespace {
     static const s32 sPressABAppearFrame = 25;
+#ifdef TARGET_PC
+    static s32 sLastStartPromptMode = -1;
+
+    void allocTextBoxesRecursive(nw4r::lyt::Pane* pPane, u16 minChars) {
+        if (pPane == nullptr) {
+            return;
+        }
+        if (nw4r::lyt::TextBox* pTb = nw4r::ut::DynamicCast< nw4r::lyt::TextBox* >(pPane)) {
+            pTb->AllocStringBuffer(minChars);
+        }
+        for (nw4r::lyt::PaneList::Iterator it = pPane->GetChildList().GetBeginIter(); it != pPane->GetChildList().GetEndIter(); ++it) {
+            allocTextBoxesRecursive(&*it, minChars);
+        }
+    }
+
+    void setStartPromptText(SimpleLayout* pLayout, const wchar_t* pText) {
+        if (pLayout == nullptr || pText == nullptr) {
+            return;
+        }
+        u16 len = 0;
+        while (pText[len] != L'\0') {
+            len++;
+        }
+        u16 needed = len + 8;
+        if (needed < 32) {
+            needed = 32;
+        }
+        if (LayoutManager* pMgr = pLayout->getLayoutManager()) {
+            allocTextBoxesRecursive(pMgr->findPaneByName("TxtStart"), needed);
+            allocTextBoxesRecursive(pMgr->findPaneByName("ShaStart"), needed);
+        }
+        MR::setTextBoxMessageRecursive(pLayout, "TxtStart", pText);
+        MR::setTextBoxMessageRecursive(pLayout, "ShaStart", pText);
+    }
+
+    void syncStartPromptText(SimpleLayout* pLayout, bool force) {
+        if (pLayout == nullptr) {
+            return;
+        }
+        const s32 mode = port_has_controller() ? 1 : 0;
+        if (!force && mode == sLastStartPromptMode) {
+            return;
+        }
+        sLastStartPromptMode = mode;
+        if (mode == 0) {
+            setStartPromptText(pLayout, L"Tap the screen");
+        } else if (port_is_plus_edition()) {
+            setStartPromptText(pLayout, L"Press A");
+        } else {
+            const wchar_t* pOrig = MR::getLayoutMessageDirect("Layout_PressStartPressAB");
+            if (pOrig != nullptr) {
+                setStartPromptText(pLayout, pOrig);
+            }
+        }
+    }
+#endif
 };  // namespace
 
 namespace TitleSequenceProductSub {
@@ -45,10 +107,7 @@ TitleSequenceProduct::TitleSequenceProduct()
     mPressStartLayout = new SimpleLayout("Press[A][B]", "PressStart", 1, -1);
     mPressStartLayout->initWithoutIter();
 #ifdef TARGET_PC
-    if (port_is_plus_edition()) {
-        MR::setTextBoxMessageRecursive(mPressStartLayout, "TxtStart", L"Press A");
-        MR::setTextBoxMessageRecursive(mPressStartLayout, "ShaStart", L"Press A");
-    }
+    ::syncStartPromptText(mPressStartLayout, true);
 #endif
     mAButtonChecker = new TriggerChecker();
     mBButtonChecker = new TriggerChecker();
@@ -123,14 +182,16 @@ void TitleSequenceProduct::exeLogoWait() {
 void TitleSequenceProduct::exeLogoDisplay() {
     if (MR::isFirstStep(this)) {
 #ifdef TARGET_PC
-        if (port_is_plus_edition()) {
-            MR::setTextBoxMessageRecursive(mPressStartLayout, "TxtStart", L"Press A");
-            MR::setTextBoxMessageRecursive(mPressStartLayout, "ShaStart", L"Press A");
-        }
+        ::syncStartPromptText(mPressStartLayout, true);
 #endif
         mPressStartLayout->appear();
         MR::startAnim(mPressStartLayout, "Appear", 0);
     }
+#ifdef TARGET_PC
+    else {
+        ::syncStartPromptText(mPressStartLayout, false);
+    }
+#endif
 
     if (MR::isAnimStopped(mPressStartLayout, 0)) {
         MR::startAnim(mPressStartLayout, "Wait", 0);

@@ -9,6 +9,9 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
 import android.widget.Toast;
 
 import java.io.File;
@@ -20,6 +23,44 @@ import java.io.OutputStream;
 public class AppInstaller {
     private static final String TAG = "AppInstaller";
     public static final String PLUS_PACKAGE = "com.galaxy.mobile.plus";
+    private static volatile int sWindowLeftPx = 0;
+    private static volatile boolean sLayoutListenerAttached = false;
+
+    public static int getContentLeftOffset(Activity activity) {
+        return sWindowLeftPx;
+    }
+
+    public static boolean hasGamepadConnected(Activity activity) {
+        try {
+            int[] ids = InputDevice.getDeviceIds();
+            if (ids == null) return false;
+            for (int id : ids) {
+                InputDevice dev = InputDevice.getDevice(id);
+                if (dev == null) continue;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dev.isVirtual()) {
+                    continue;
+                }
+                int sources = dev.getSources();
+                boolean isGamepad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+                boolean isJoystick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                        && dev.getMotionRange(MotionEvent.AXIS_X) != null
+                        && dev.getMotionRange(MotionEvent.AXIS_Y) != null;
+                if (isGamepad || isJoystick) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "hasGamepadConnected check failed", e);
+        }
+        return false;
+    }
+
+    private static void updateWindowLeftPx(View view) {
+        if (view == null) return;
+        int[] loc = new int[2];
+        view.getLocationOnScreen(loc);
+        sWindowLeftPx = loc[0];
+    }
 
     public static void setDisplayCutoutMode(Activity activity, boolean extendIntoCutout) {
         if (activity == null) return;
@@ -43,6 +84,10 @@ public class AppInstaller {
                 }
                 android.view.View decorView = window.getDecorView();
                 if (decorView != null) {
+                    if (!sLayoutListenerAttached) {
+                        sLayoutListenerAttached = true;
+                        decorView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateWindowLeftPx(v));
+                    }
                     decorView.setSystemUiVisibility(
                             android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                             | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -52,6 +97,7 @@ public class AppInstaller {
                             | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
                     );
                     decorView.requestLayout();
+                    decorView.post(() -> updateWindowLeftPx(decorView));
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Failed to set display cutout mode", e);

@@ -75,6 +75,10 @@ static PortGameHudInfo sHudInfo = {};
 static std::atomic<int> sPauseMenuSelecting{0};
 static std::atomic<int> sPointerMode{-1};
 static std::atomic<int> sReturnActionReq{0};
+static std::atomic<int> sStorybookActive{0};
+static std::atomic<int> sStorybookWaitTap{0};
+static std::atomic<float> sStorybookTapX{0.773f};
+static std::atomic<float> sStorybookTapY{0.50f};
 
 static int isInteractiveMenuPointerMode(int mode) {
     switch (mode) {
@@ -148,6 +152,24 @@ extern "C" void port_game_request_return_action(int action) {
 
 extern "C" int port_game_take_return_action(void) {
     return sReturnActionReq.exchange(0, std::memory_order_relaxed);
+}
+
+extern "C" void port_game_set_storybook_state(int active, int waitingForTap, float normX, float normY) {
+    sStorybookActive.store(active ? 1 : 0, std::memory_order_relaxed);
+    sStorybookWaitTap.store((active && waitingForTap) ? 1 : 0, std::memory_order_relaxed);
+    if (normX >= 0.0f && normX <= 1.0f) {
+        sStorybookTapX.store(normX, std::memory_order_relaxed);
+    }
+    if (normY >= 0.0f && normY <= 1.0f) {
+        sStorybookTapY.store(normY, std::memory_order_relaxed);
+    }
+}
+
+extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingForTap, float* outNormX, float* outNormY) {
+    if (outActive) *outActive = sStorybookActive.load(std::memory_order_relaxed);
+    if (outWaitingForTap) *outWaitingForTap = sStorybookWaitTap.load(std::memory_order_relaxed);
+    if (outNormX) *outNormX = sStorybookTapX.load(std::memory_order_relaxed);
+    if (outNormY) *outNormY = sStorybookTapY.load(std::memory_order_relaxed);
 }
 
 // The camera's turns swapped (the invert_camera setting), see compat.h.

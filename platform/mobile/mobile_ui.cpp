@@ -20,6 +20,10 @@
 #include "port/port.h"
 #include "mobile_haptics.h"
 
+extern "C" int port_has_controller(void);
+extern "C" int port_get_window_left_px(void);
+extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingForTap, float* outNormX, float* outNormY);
+
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MobileUI", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MobileUI", __VA_ARGS__)
 
@@ -415,6 +419,70 @@ void main() {
         vec3 col = clamp(tev0 * vParams.yzw, 0.0, 1.0);
         FragColor = vec4(col, a);
         return;
+    } else if (mode > 13.5 && mode < 14.5) {
+        // Mode 14: Procedural Wii-style Finger Tap Hand SDF (no image generator!)
+        // vUv in [-1..1], y down. param: 0 = glossy white fill + crease shading,
+        // 1 = Wii sky-blue outline pass, 2 = soft drop shadow pass.
+        vec2 p = vUv;
+        // Capsule distance helper inlined for GLSL ES 3.2 portability
+        vec2 pa; float h;
+        pa = p - vec2(-0.17, -0.66); h = clamp(dot(pa, vec2(0.0, 0.80)) / 0.64, 0.0, 1.0);
+        float dIdx = length(pa - vec2(0.0, 0.80) * h) - 0.108;
+
+        pa = p - vec2(0.065, -0.14); h = clamp(dot(pa, vec2(0.0, 0.30)) / 0.09, 0.0, 1.0);
+        float dMid = length(pa - vec2(0.0, 0.30) * h) - 0.096;
+
+        pa = p - vec2(0.275, -0.07); h = clamp(dot(pa, vec2(0.0, 0.28)) / 0.0784, 0.0, 1.0);
+        float dRng = length(pa - vec2(0.0, 0.28) * h) - 0.090;
+
+        pa = p - vec2(0.465, 0.03); h = clamp(dot(pa, vec2(0.0, 0.26)) / 0.0676, 0.0, 1.0);
+        float dPnk = length(pa - vec2(0.0, 0.26) * h) - 0.078;
+
+        pa = p - vec2(-0.52, 0.06); h = clamp(dot(pa, vec2(0.22, 0.34)) / 0.164, 0.0, 1.0);
+        float dThm = length(pa - vec2(0.22, 0.34) * h) - 0.096;
+
+        vec2 qp = p - vec2(0.11, 0.36);
+        vec2 qd = abs(qp) - vec2(0.25, 0.12);
+        float dPalm = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - 0.19;
+
+        // Polynomial smooth union (k = 0.055) for organic gloved-hand silhouette
+        float k = 0.055;
+        float d = dPalm;
+        float hm;
+        hm = clamp(0.5 + 0.5 * (dIdx - d) / k, 0.0, 1.0); d = mix(dIdx, d, hm) - k * hm * (1.0 - hm);
+        hm = clamp(0.5 + 0.5 * (dMid - d) / k, 0.0, 1.0); d = mix(dMid, d, hm) - k * hm * (1.0 - hm);
+        hm = clamp(0.5 + 0.5 * (dRng - d) / k, 0.0, 1.0); d = mix(dRng, d, hm) - k * hm * (1.0 - hm);
+        hm = clamp(0.5 + 0.5 * (dPnk - d) / k, 0.0, 1.0); d = mix(dPnk, d, hm) - k * hm * (1.0 - hm);
+        k = 0.075;
+        hm = clamp(0.5 + 0.5 * (dThm - d) / k, 0.0, 1.0); d = mix(dThm, d, hm) - k * hm * (1.0 - hm);
+
+        float fw = fwidth(d);
+        if (fw < 0.002) fw = 0.008;
+        if (param > 1.5) {
+            float a = smoothstep(0.08, -0.06, d) * vColor.a;
+            if (a <= 0.002) discard;
+            FragColor = vec4(vColor.rgb, a);
+            return;
+        } else if (param > 0.5) {
+            float a = smoothstep(0.078, 0.078 - fw * 1.4, d) * vColor.a;
+            if (a <= 0.002) discard;
+            FragColor = vec4(vColor.rgb, a);
+            return;
+        } else {
+            float a = smoothstep(0.0, -fw * 1.4, d) * vColor.a;
+            if (a <= 0.002) discard;
+            // Subtle glossy top sheen + delicate cool bottom tint + curled-finger crease lines
+            float gradY = clamp((p.y + 0.72) / 1.38, 0.0, 1.0);
+            vec3 baseCol = mix(vec3(1.0, 1.0, 1.0), vec3(0.84, 0.94, 1.0), gradY * 0.75);
+            // Soft crease lines separating the curled knuckles
+            float c1 = (1.0 - smoothstep(0.0, 0.022, abs(p.x - (-0.048)))) * smoothstep(-0.14, -0.04, p.y) * smoothstep(0.24, 0.14, p.y);
+            float c2 = (1.0 - smoothstep(0.0, 0.020, abs(p.x - 0.172))) * smoothstep(-0.08, 0.02, p.y) * smoothstep(0.24, 0.14, p.y);
+            float c3 = (1.0 - smoothstep(0.0, 0.018, abs(p.x - 0.372))) * smoothstep(0.02, 0.10, p.y) * smoothstep(0.26, 0.17, p.y);
+            float crease = max(c1, max(c2, c3));
+            vec3 col = mix(baseCol, vec3(0.56, 0.79, 0.96), crease * 0.75) * vColor.rgb;
+            FragColor = vec4(col, a);
+            return;
+        }
     } else {
         // Mode 0: Rounded rectangle with exact aspect ratio
         if (param > 0.0) {
@@ -1014,7 +1082,11 @@ void UIOverlay::tickMenuTouch(PortPadState& pad, int screenW, int screenH) {
 
     PortGameHudInfo hud{};
     port_game_get_hud_info(&hud);
-    bool inMenu = (hud.inMenuMode != 0 || hud.onTitleScreen != 0 || hud.pauseMenuSelecting != 0);
+    int sbActive = 0, sbWaitTap = 0;
+    float sbX = 0.773f, sbY = 0.50f;
+    port_game_get_storybook_state(&sbActive, &sbWaitTap, &sbX, &sbY);
+    (void)sbWaitTap; (void)sbX; (void)sbY;
+    bool inMenu = (hud.inMenuMode != 0 || hud.onTitleScreen != 0 || hud.pauseMenuSelecting != 0 || sbActive != 0);
     if (!inMenu) {
         if (mMenuClickEndNs != 0 || mMenuTouchActive) {
             mMenuTouchActive = false;
@@ -1261,14 +1333,43 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     float tabH = 48.0f * baseDpi;
     float tabY = 22.0f * baseDpi;
 
+    // Compute Android window-origin X correction so touch coordinates always match EGL surface pixels
+    // (guards against devices where setDecorFitsSystemWindows + cutout inset shifts AMotionEvent_getX).
+    float touchShiftX = 0.0f;
+    if (pointerCount > 0) {
+        float raw0 = AMotionEvent_getRawX(event, 0);
+        float loc0 = AMotionEvent_getX(event, 0);
+        float winLeft = (float)port_get_window_left_px();
+        if (raw0 > 0.0f || loc0 > 0.0f) {
+            float delta = raw0 - loc0 - winLeft;
+            if (fabsf(delta) > 0.5f && fabsf(delta) <= 260.0f) {
+                touchShiftX = delta;
+            }
+        }
+    }
+    auto getTouchX = [&](size_t idx) -> float {
+        return AMotionEvent_getX(event, idx) + touchShiftX;
+    };
+
     // Settings buttons belong strictly on Title Screen & Pause Menu (NEVER floating during active gameplay!)
     if (!mSettingsOpen && mDrawerAnim < 0.15f) {
         PortGameHudInfo hud{};
         port_game_get_hud_info(&hud);
+        int sbActive = 0, sbWaitTap = 0;
+        float sbX = 0.773f, sbY = 0.50f;
+        port_game_get_storybook_state(&sbActive, &sbWaitTap, &sbX, &sbY);
+        (void)sbWaitTap; (void)sbX; (void)sbY;
         int64_t now = monotonicNowNs();
-        float px = AMotionEvent_getX(event, pointerIndex);
+        float px = getTouchX(pointerIndex);
         float py = AMotionEvent_getY(event, pointerIndex);
         int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
+
+        if (action == AMOTION_EVENT_ACTION_DOWN) {
+            LOGI("TouchDown: loc=%.1f raw=%.1f winLeft=%d shift=%.1f screen=%dx%d ptr=%d,%d %dx%d sb=%d menu=%d",
+                 AMotionEvent_getX(event, pointerIndex), AMotionEvent_getRawX(event, pointerIndex),
+                 port_get_window_left_px(), touchShiftX, screenW, screenH, vpX, vpY, vpW, vpH,
+                 sbActive, hud.inMenuMode);
+        }
 
         auto mapToPointer = [&](float tx, float ty) {
             if (vpW > 0 && vpH > 0) {
@@ -1283,6 +1384,16 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             mMenuClickEndNs = mMenuClickStartNs + holdNs;
             mDirty = true;
         };
+
+        // 0. Starting Storybook (PrologueDemo): hide controls & tap anywhere to turn the page!
+        if (sbActive != 0) {
+            resetLiveTouchState();
+            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                scheduleMenuPulse(0x0800u, 0, 140000000LL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+            }
+            return true;
+        }
 
         // 1. Title Screen: clean 4-layer Wii Settings pill (top-right) + tap anywhere else to start!
         if (hud.onTitleScreen) {
@@ -2469,7 +2580,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     // 1. Virtual Stick Acquisition:
     // Only captures fresh touches in the designated bottom-left thumb zone!
     if (mSettings.showControls && (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN)) {
-        float px = AMotionEvent_getX(event, pointerIndex);
+        float px = getTouchX(pointerIndex);
         float py = AMotionEvent_getY(event, pointerIndex);
         int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
 
@@ -2507,7 +2618,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         }
 
         int32_t pid = AMotionEvent_getPointerId(event, i);
-        float px = AMotionEvent_getX(event, i);
+        float px = getTouchX(i);
         float py = AMotionEvent_getY(event, i);
 
         if (pid == mStickPointerId) {
@@ -3224,12 +3335,15 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
     PortGameHudInfo liveHud{};
     port_game_get_hud_info(&liveHud);
+    int sbActive = 0, sbWaitTap = 0;
+    float sbNormX = 0.773f, sbNormY = 0.50f;
+    port_game_get_storybook_state(&sbActive, &sbWaitTap, &sbNormX, &sbNormY);
 
     // -------------------------------------------------------------
-    // Draw On-Screen Controls (HUD) - HIDDEN on ALL real SMG UI menus!
-    // (Title Screen, File Select, Pause Menu, Yes/No, Galaxy Select, Galaxy Map, Picture Book)
+    // Draw On-Screen Controls (HUD) - HIDDEN on ALL real SMG UI menus & Starting Storybook!
+    // (Title Screen, File Select, Pause Menu, Yes/No, Galaxy Select, Galaxy Map, Picture Book, PrologueDemo)
     // -------------------------------------------------------------
-    if (mSettings.showControls && mDrawerAnim < 0.98f && !liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting) {
+    if (mSettings.showControls && mDrawerAnim < 0.98f && !liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting && !sbActive) {
         float hudOp = op * (1.0f - mDrawerAnim * 0.75f);
         float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
 
@@ -3725,6 +3839,83 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     // Note: Pause Menu's Settings (+ Warp in Plus) button is now a REAL PauseMenu.arc LayoutActor
     // inside decomp/src/Game/Screen/PauseMenu.cpp (exact glow/reflection, animations, SFX, cursor on top!),
     // and PictureBook already renders Nintendo's real BackButton.arc via PictureBookCloseButton.cpp.
+
+    // 2. Starting Storybook (PrologueDemo): procedural SDF finger-tap symbol + concentric tap ripples!
+    float tgtSbTap = (mDrawerAnim < 0.95f && sbActive && sbWaitTap && !port_has_controller()) ? 1.0f : 0.0f;
+    mStorybookTapAnim += (tgtSbTap - mStorybookTapAnim) * (1.0f - expf((tgtSbTap > mStorybookTapAnim ? -14.0f : -22.0f) * dt));
+    if (fabsf(mStorybookTapAnim - tgtSbTap) < 0.01f) mStorybookTapAnim = tgtSbTap;
+    else mDirty = true;
+
+    if (mStorybookTapAnim > 0.02f && mDrawerAnim < 0.95f) {
+        mDirty = true; // Keep animating the tap bounce & ripple smoothly
+        // Map normalized HUD coordinates into the centered HUD-safe box in ultrawide fullscreen mode
+        float hudX = (float)vpX, hudY = (float)vpY, hudW = (float)vpW, hudH = (float)vpH;
+        if (mSettings.aspectMode == 2 && hudH > 0.0f) {
+            float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+            float dispAspect = hudW / hudH;
+            if (dispAspect > hudAspect + 0.01f) {
+                float boxW = hudH * hudAspect;
+                hudX += (hudW - boxW) * 0.5f;
+                hudW = boxW;
+            }
+        }
+        float tapX = hudX + sbNormX * hudW;
+        float tapY = hudY + sbNormY * hudH;
+        float iconR = 34.0f * (hudH / 456.0f);
+        iconR = std::max(28.0f * uiScale, std::min(60.0f * uiScale, iconR));
+
+        // 1.4s repeating tap cycle: float -> tap down -> impact ripple -> lift
+        float phase = (float)((now / 1000000LL) % 1400LL) / 1400.0f;
+        float press = 0.0f;
+        if (phase < 0.24f) {
+            float u = phase / 0.24f;
+            press = u * u * (3.0f - 2.0f * u);
+        } else if (phase < 0.36f) {
+            press = 1.0f;
+        } else if (phase < 0.72f) {
+            float u = (phase - 0.36f) / 0.36f;
+            press = 1.0f - (u * u * (3.0f - 2.0f * u));
+        }
+
+        auto drawRipple = [&](float startPhase, float span, float maxR, float alphaScale) {
+            float rp = phase - startPhase;
+            if (rp < 0.0f) rp += 1.0f;
+            if (rp >= 0.0f && rp < span) {
+                float u = rp / span;
+                float ease = 1.0f - (1.0f - u) * (1.0f - u);
+                float r = iconR * (0.20f + ease * maxR);
+                float fade = (1.0f - u) * (1.0f - u) * mStorybookTapAnim * alphaScale;
+                float inner = std::max(0.55f, 1.0f - (0.14f - 0.06f * u));
+                drawRing(tapX, tapY, r, inner, rgba(0.0f, 0.65f, 1.0f, 0.90f * fade));
+                drawRing(tapX, tapY, r * 0.96f, std::min(0.95f, inner + 0.03f), rgba(1.0f, 1.0f, 1.0f, 0.75f * fade));
+            }
+        };
+        drawRipple(0.22f, 0.56f, 0.98f, 1.0f);
+        drawRipple(0.36f, 0.52f, 0.72f, 0.72f);
+
+        // Soft glowing contact dot right as the finger strikes
+        if (press > 0.4f) {
+            float glowA = ((press - 0.4f) / 0.6f) * mStorybookTapAnim;
+            drawCircle(tapX, tapY, iconR * 0.24f, rgba(0.0f, 0.68f, 1.0f, 0.40f * glowA));
+            drawCircle(tapX, tapY, iconR * 0.12f, rgba(1.0f, 1.0f, 1.0f, 0.65f * glowA));
+        }
+
+        // Align the SDF fingertip (-0.17, -0.768) cleanly to (tapX, tapY) when pressed!
+        float handScale = 1.0f - 0.09f * press;
+        float r = iconR * handScale;
+        float liftY = (1.0f - press) * (iconR * 0.28f);
+        float handCx = tapX + 0.17f * r;
+        float handCy = tapY + 0.768f * r + liftY;
+        float shOfs = iconR * 0.08f + liftY * 0.22f;
+
+        // 3-pass SDF rendering: drop shadow -> Wii sky-blue outline -> glossy white gloved hand
+        addQuad(handCx - r + shOfs, handCy - r + shOfs, handCx + r + shOfs, handCy + r + shOfs,
+                -1.0f, -1.0f, 1.0f, 1.0f, rgba(0.0f, 0.0f, 0.0f, 0.28f * mStorybookTapAnim), 14.0f, 2.0f);
+        addQuad(handCx - r, handCy - r, handCx + r, handCy + r,
+                -1.0f, -1.0f, 1.0f, 1.0f, rgba(0.0f, 0.627f, 1.0f, mStorybookTapAnim), 14.0f, 1.0f);
+        addQuad(handCx - r, handCy - r, handCx + r, handCy + r,
+                -1.0f, -1.0f, 1.0f, 1.0f, rgba(1.0f, 1.0f, 1.0f, mStorybookTapAnim), 14.0f, 0.0f);
+    }
 
     // -------------------------------------------------------------
     // Draw Edit Layout Overlay

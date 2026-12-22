@@ -1476,7 +1476,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
             // full-screen draws after the frame's camera.
             it.useVr = perspective && fullscreen && !inHud && cam.valid;
             float p1 = bitsToFloat(xfRegs[0x21]);
-            it.hudSafe = inHud && !perspective && (fabsf(p1) < 0.5f);
+            it.hudSafe = inHud && !perspective && (inPointer || fabsf(p1) < 0.5f);
 
             if (uidDirty || flags != lastUidFlags || inHud != lastUidHud) {
                 ShaderUid uid = makeShaderUid(bp, xfRegs, flags, inHud);

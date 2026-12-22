@@ -281,6 +281,7 @@ private:
     uint32_t mMenuClickMask = 0;
     float mPauseBtnAnim = 0.0f;
     float mTitleBtnAnim = 0.0f;
+    float mStorybookTapAnim = 0.0f;
     int mLastMenuMode = -999;
 
     // Virtual Stick State

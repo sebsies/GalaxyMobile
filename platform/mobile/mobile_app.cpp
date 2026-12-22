@@ -948,6 +948,10 @@ void recomputeGamepadFromBindings(MobileApp& a) {
 }
 }  // namespace
 
+static std::atomic<int> sHasController{0};
+static std::atomic<int> sWindowLeftPx{0};
+static std::atomic<int64_t> sLastDevicePollNs{0};
+
 int32_t onInput(android_app* app, AInputEvent* event) {
     MobileApp* a = (MobileApp*)app->userData;
     if (!a) return 0;
@@ -959,6 +963,10 @@ int32_t onInput(android_app* app, AInputEvent* event) {
 
         // Physical gamepad analog sticks, D-Pad hat axes, and analog triggers
         if (!isPointer) {
+            if ((source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
+                (source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
+                sHasController.store(1, std::memory_order_relaxed);
+            }
             float stickX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_X, 0);
             float stickY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Y, 0);
             a->rawLeftStickX = stickX;
@@ -1096,9 +1104,11 @@ int32_t onInput(android_app* app, AInputEvent* event) {
         int ptrX = a->vpX, ptrY = a->vpY, ptrW = a->vpW, ptrH = a->vpH;
         if (mobile_ui::get().settings().aspectMode == 2) {
             float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
-            float dispAspect = (a->screenHeight > 0) ? ((float)a->screenWidth / (float)a->screenHeight) : hudAspect;
-            if (dispAspect > hudAspect + 0.01f) {
-                ptrW = (int)lroundf((float)a->screenHeight * hudAspect);
+            float effAspect = (a->targetReady && a->efbTarget.height > 0)
+                                  ? ((float)a->efbTarget.width / (float)a->efbTarget.height)
+                                  : ((a->screenHeight > 0) ? ((float)a->screenWidth / (float)a->screenHeight) : hudAspect);
+            if (effAspect > hudAspect + 0.01f) {
+                ptrW = (int)lroundf((float)a->screenWidth * (hudAspect / effAspect));
                 ptrX = (a->screenWidth - ptrW) / 2;
             }
         }
@@ -1118,6 +1128,11 @@ int32_t onInput(android_app* app, AInputEvent* event) {
         }
 
         int32_t keyAction = AKeyEvent_getAction(event);
+        int32_t keySource = AInputEvent_getSource(event);
+        if ((keySource & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
+            (keyCode >= AKEYCODE_BUTTON_A && keyCode <= AKEYCODE_BUTTON_MODE)) {
+            sHasController.store(1, std::memory_order_relaxed);
+        }
         bool down = (keyAction == AKEY_EVENT_ACTION_DOWN);
         int32_t repeat = AKeyEvent_getRepeatCount(event);
 
@@ -1180,6 +1195,73 @@ extern "C" int port_is_settings_open(void) {
     return sSettingsOpenAtomic.load(std::memory_order_relaxed);
 }
 
+extern "C" int port_has_controller(void) {
+    return sHasController.load(std::memory_order_relaxed);
+}
+
+extern "C" int port_get_window_left_px(void) {
+    return sWindowLeftPx.load(std::memory_order_relaxed);
+}
+
+static void pollPlatformDevices(ANativeActivity* activity) {
+    if (!activity || !activity->vm || !activity->clazz) return;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+            attached = true;
+        }
+    }
+    if (!env) return;
+
+    jclass actClass = env->GetObjectClass(activity->clazz);
+    jmethodID getClassLoaderMethod = env->GetMethodID(actClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject classLoader = env->CallObjectMethod(activity->clazz, getClassLoaderMethod);
+
+    jclass clClass = env->FindClass("java/lang/ClassLoader");
+    jmethodID loadClassMethod = env->GetMethodID(clClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jstring clsName = env->NewStringUTF("com.galaxy.installer.AppInstaller");
+    jclass appInstallerClass = (jclass)env->CallObjectMethod(classLoader, loadClassMethod, clsName);
+
+    if (env->ExceptionCheck() || !appInstallerClass) {
+        env->ExceptionClear();
+    } else {
+        jmethodID hasPadMethod = env->GetStaticMethodID(appInstallerClass, "hasGamepadConnected", "(Landroid/app/Activity;)Z");
+        if (hasPadMethod) {
+            jboolean connected = env->CallStaticBooleanMethod(appInstallerClass, hasPadMethod, activity->clazz);
+            if (!env->ExceptionCheck()) {
+                sHasController.store(connected ? 1 : 0, std::memory_order_relaxed);
+            } else {
+                env->ExceptionClear();
+            }
+        } else {
+            env->ExceptionClear();
+        }
+
+        jmethodID leftMethod = env->GetStaticMethodID(appInstallerClass, "getContentLeftOffset", "(Landroid/app/Activity;)I");
+        if (leftMethod) {
+            jint leftPx = env->CallStaticIntMethod(appInstallerClass, leftMethod, activity->clazz);
+            if (!env->ExceptionCheck()) {
+                sWindowLeftPx.store((int)leftPx, std::memory_order_relaxed);
+            } else {
+                env->ExceptionClear();
+            }
+        } else {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(appInstallerClass);
+    }
+
+    env->DeleteLocalRef(clsName);
+    env->DeleteLocalRef(clClass);
+    env->DeleteLocalRef(classLoader);
+    env->DeleteLocalRef(actClass);
+
+    if (attached) {
+        activity->vm->DetachCurrentThread();
+    }
+}
+
 void syncPausedState(MobileApp& a) {
     bool shouldPause = a.appPaused || !a.windowReady;
     port_set_paused(shouldPause ? 1 : 0);
@@ -1225,6 +1307,10 @@ void onAppCmd(android_app* app, int32_t cmd) {
             destroySurface(*a);
         }
         port_set_camera_cutout(mobile_ui::get().settings().showCameraCutout ? 1 : 0);
+        if (a->android && a->android->activity) {
+            pollPlatformDevices(a->android->activity);
+            sLastDevicePollNs.store(port_host_time_ns(), std::memory_order_relaxed);
+        }
         initEgl(*a);
         createSurface(*a);
         syncPausedState(*a);
@@ -1241,6 +1327,10 @@ void onAppCmd(android_app* app, int32_t cmd) {
         LOGI("APP_CMD_WINDOW_RESIZED / CONFIG_CHANGED");
         if (a->tiltSensorEnabled) {
             a->displayRotation = queryDisplayRotation(a->android);
+        }
+        if (a->android && a->android->activity) {
+            pollPlatformDevices(a->android->activity);
+            sLastDevicePollNs.store(port_host_time_ns(), std::memory_order_relaxed);
         }
         if (a->surface != EGL_NO_SURFACE && a->android && a->android->window) {
             int winW = ANativeWindow_getWidth(a->android->window);
@@ -1265,6 +1355,10 @@ void onAppCmd(android_app* app, int32_t cmd) {
             a->displayRotation = queryDisplayRotation(a->android);
         }
         port_set_camera_cutout(mobile_ui::get().settings().showCameraCutout ? 1 : 0);
+        if (a->android && a->android->activity) {
+            pollPlatformDevices(a->android->activity);
+            sLastDevicePollNs.store(port_host_time_ns(), std::memory_order_relaxed);
+        }
         if (!a->gameBooted && a->dataRoot.empty()) {
             std::string ext = (a->android && a->android->activity && a->android->activity->externalDataPath) ? a->android->activity->externalDataPath : "/sdcard/Android/data/com.galaxy.mobile/files";
             a->dataRoot = findGameData(ext);
@@ -1455,6 +1549,13 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
 
         // Camera Auto-Repeat Manager (Fixed 60 Hz cadence regardless of FPS limiter)
         int64_t nowLoopNs = port_host_time_ns();
+        int64_t lastPoll = sLastDevicePollNs.load(std::memory_order_relaxed);
+        if (lastPoll == 0 || (nowLoopNs - lastPoll) >= 1000000000ll) {
+            sLastDevicePollNs.store(nowLoopNs, std::memory_order_relaxed);
+            if (app->activity) {
+                pollPlatformDevices(app->activity);
+            }
+        }
         if (a.lastCamTickNs == 0 || (nowLoopNs - a.lastCamTickNs) >= 16666667ll) {
             if (a.lastCamTickNs == 0 || (nowLoopNs - a.lastCamTickNs) > 100000000ll) {
                 a.lastCamTickNs = nowLoopNs;

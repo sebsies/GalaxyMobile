@@ -6,9 +6,35 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include <JSystem/J3DGraphAnimator/J3DAnimation.hpp>
+#ifdef TARGET_PC
+#include "Game/Screen/LayoutCoreUtil.hpp"
+#include "Game/Util/ScreenUtil.hpp"
+extern "C" int port_has_controller(void);
+extern "C" void port_game_set_storybook_state(int active, int waitingForTap, float normX, float normY);
+#endif
 
 namespace {
     static s32 sBookPageInfo[] = {0, 350, 700, 1050, 1400, 1748, -1};
+#ifdef TARGET_PC
+    void updateStorybookOverlayState(ProloguePictureBook* pBook, bool active, bool waitTap) {
+        f32 nx = 0.773f;
+        f32 ny = 0.50f;
+        if (active && pBook != nullptr) {
+            nw4r::lyt::Pane* pPane = MR::getPane(pBook, "AButtonPosition");
+            if (pPane != nullptr) {
+                TVec2f screenPos(0.0f, 0.0f);
+                MR::convertPaneLocalPosToScreenPos(&screenPos, pPane, TVec2f(0.0f, 0.0f));
+                f32 sw = static_cast< f32 >(MR::getScreenWidth());
+                f32 sh = static_cast< f32 >(MR::getScreenHeight());
+                if (sw > 1.0f && sh > 1.0f) {
+                    nx = screenPos.x / sw;
+                    ny = screenPos.y / sh;
+                }
+            }
+        }
+        port_game_set_storybook_state(active ? 1 : 0, waitTap ? 1 : 0, nx, ny);
+    }
+#endif
 }  // namespace
 
 namespace NrvProloguePictureBook {
@@ -36,11 +62,17 @@ void ProloguePictureBook::appear() {
     MR::requestMovementOn(mIconAButton);
     MR::startAnim(this, "Prologue", 0);
     setNerve(GET_NERVE(ProloguePictureBook, ProloguePictureBookPlaying));
+#ifdef TARGET_PC
+    ::updateStorybookOverlayState(this, true, false);
+#endif
 }
 
 void ProloguePictureBook::kill() {
     LayoutActor::kill();
     mIconAButton->kill();
+#ifdef TARGET_PC
+    port_game_set_storybook_state(0, 0, 0.773f, 0.50f);
+#endif
 }
 
 void ProloguePictureBook::exeActive() {
@@ -77,15 +109,42 @@ void ProloguePictureBook::exePlaying() {
 
 void ProloguePictureBook::exeKeyWait() {
     J3DFrameCtrl* animCtrl = MR::getAnimCtrl(this, 0);
+#ifdef TARGET_PC
+    const bool hasPad = (port_has_controller() != 0);
+#endif
 
     if (MR::isFirstStep(this)) {
+#ifdef TARGET_PC
+        if (hasPad) {
+            mIconAButton->openWithoutMessage();
+        } else {
+            mIconAButton->kill();
+        }
+#else
         mIconAButton->openWithoutMessage();
+#endif
         animCtrl->setRate(0.0f);
     }
+#ifdef TARGET_PC
+    else {
+        if (hasPad && !mIconAButton->isOpen()) {
+            mIconAButton->openWithoutMessage();
+        } else if (!hasPad && mIconAButton->isOpen()) {
+            mIconAButton->kill();
+        }
+    }
+#endif
 
     if (MR::testCorePadTriggerA(WPAD_CHAN0)) {
         MR::startSystemSE("SE_SY_TALK_FOCUS_ITEM");
+#ifdef TARGET_PC
+        if (mIconAButton->isOpen()) {
+            mIconAButton->term();
+        }
+        ::updateStorybookOverlayState(this, true, false);
+#else
         mIconAButton->term();
+#endif
 
         mPage++;
         animCtrl->setRate(1.0f);
@@ -103,4 +162,8 @@ bool ProloguePictureBook::isEnd() const {
 
 void ProloguePictureBook::control() {
     MR::setLayoutScalePosAtPaneScaleTrans(mIconAButton, this, "AButtonPosition");
+#ifdef TARGET_PC
+    const bool waiting = isNerve(GET_NERVE(ProloguePictureBook, ProloguePictureBookKeyWait));
+    ::updateStorybookOverlayState(this, !MR::isDead(this) && !isEnd(), waiting);
+#endif
 }
