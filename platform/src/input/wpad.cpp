@@ -61,6 +61,62 @@ extern "C" int port_input_take_pause_request(void) {
 
 extern "C" void port_input_discard_pause_request(void) { sPauseRequestAt.store(0); }
 
+static std::atomic<int64_t> sUnpauseRequestAt{0};
+extern "C" void port_input_request_unpause(void) { sUnpauseRequestAt.store(port_host_time_ns()); }
+extern "C" int port_input_take_unpause_request(void) {
+    int64_t at = sUnpauseRequestAt.load();
+    if (at == 0 || port_host_time_ns() - at > 1500000000ll) return 0;
+    return sUnpauseRequestAt.compare_exchange_strong(at, 0) ? 1 : 0;
+}
+extern "C" void port_input_discard_unpause_request(void) { sUnpauseRequestAt.store(0); }
+
+static std::mutex sHudMutex;
+static PortGameHudInfo sHudInfo = {};
+static std::atomic<int> sPauseMenuSelecting{0};
+static std::atomic<int> sReturnActionReq{0};
+
+extern "C" void port_game_update_hud_info(int inGame, int isObservatory, int stars, int coins, int starPieces, int lives, const char* stageName) {
+    std::lock_guard<std::mutex> lk(sHudMutex);
+    sHudInfo.inGame = inGame ? 1 : 0;
+    sHudInfo.isObservatory = isObservatory ? 1 : 0;
+    sHudInfo.stars = stars;
+    sHudInfo.coins = coins;
+    sHudInfo.starPieces = starPieces;
+    sHudInfo.lives = lives;
+    if (stageName) {
+        size_t i = 0;
+        for (; stageName[i] && i + 1 < sizeof(sHudInfo.stageName); i++) {
+            sHudInfo.stageName[i] = stageName[i];
+        }
+        sHudInfo.stageName[i] = '\0';
+    } else {
+        sHudInfo.stageName[0] = '\0';
+    }
+}
+
+extern "C" void port_game_set_pause_menu_open(int selecting) {
+    sPauseMenuSelecting.store(selecting ? 1 : 0, std::memory_order_relaxed);
+}
+
+extern "C" int port_game_is_pause_menu_open(void) {
+    return sPauseMenuSelecting.load(std::memory_order_relaxed);
+}
+
+extern "C" void port_game_get_hud_info(PortGameHudInfo* outInfo) {
+    if (!outInfo) return;
+    std::lock_guard<std::mutex> lk(sHudMutex);
+    *outInfo = sHudInfo;
+    outInfo->pauseMenuSelecting = sPauseMenuSelecting.load(std::memory_order_relaxed);
+}
+
+extern "C" void port_game_request_return_action(int action) {
+    sReturnActionReq.store(action, std::memory_order_relaxed);
+}
+
+extern "C" int port_game_take_return_action(void) {
+    return sReturnActionReq.exchange(0, std::memory_order_relaxed);
+}
+
 // The camera's turns swapped (the invert_camera setting), see compat.h.
 static std::atomic<int> sCameraInverted{0};
 

@@ -289,7 +289,11 @@ void PauseMenu::exeSelecting() {
     bool isAnimStopped = isPaneAnimStoppedWithoutButton() && !_20->isAppearing() && (_24 == nullptr || !_24->isAppearing()) &&
                          ((_38 == nullptr || _38->isHidden()) || !_38->isAppearing());
 
-    if (isAnimStopped && (MR::testCorePadTriggerPlus(0) || MR::testCorePadTriggerMinus(0))) {
+    if (isAnimStopped && (MR::testCorePadTriggerPlus(0) || MR::testCorePadTriggerMinus(0)
+#ifdef TARGET_PC
+                          || port_input_take_unpause_request()
+#endif
+                          )) {
         MR::startSystemSE("SE_SY_PAUSE_OFF", -1, -1);
         MR::startCSSound("CS_CLICK_CLOSE", nullptr, 0);
         setNerve(GET_NERVE(PauseMenu, PauseMenuNrvDisappear));
@@ -337,6 +341,9 @@ void PauseMenu::exeDecided() {
 
 void PauseMenu::exeDisappear() {
     if (MR::isFirstStep(this)) {
+#ifdef TARGET_PC
+        port_input_discard_unpause_request();
+#endif
         startPaneAnimWithoutButton("End");
         _20->disappear();
 

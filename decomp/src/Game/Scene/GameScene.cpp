@@ -225,6 +225,33 @@ void GameScene::update() {
     mPauseCtrl->updateNerve();
     updateNerve();
 #ifdef TARGET_PC
+    {
+        bool isFileSel = MR::isStageFileSelect();
+        bool isAstro = MR::isStageAstroLocation() && !MR::isEqualStageName("HeavensDoorGalaxy");
+        bool invalidBackAstro = !MR::isOnGameEventFlagUseAstroDome() || isAstro;
+        const char* curStage = MR::getCurrentStageName();
+        port_game_update_hud_info(
+            isFileSel ? 0 : 1,
+            invalidBackAstro ? 1 : 0,
+            isFileSel ? 0 : MR::getPowerStarNum(),
+            isFileSel ? 0 : MR::getCoinNum(),
+            isFileSel ? 0 : MR::getStarPieceNum(),
+            isFileSel ? 0 : MR::getPlayerLeft(),
+            curStage ? curStage : "");
+        if (!isFileSel && !SingletonHolder< GameSystem >::get()->mSceneController->isChangingScene()) {
+            int retAct = port_game_take_return_action();
+            if (retAct == 1) {
+                MR::closeSystemWipeFadeWithCaptureScreen(90);
+                if (invalidBackAstro) {
+                    MR::requestChangeSceneTitle();
+                } else {
+                    MR::requestChangeStageGoBackAstroDome();
+                }
+            }
+        }
+    }
+#endif
+#ifdef TARGET_PC
     if (port_is_plus_edition() && !MR::isStageFileSelect()) {
         bool sceneReadyForWarp =
             !SingletonHolder< GameSystem >::get()->mSceneController->isChangingScene() &&

@@ -73,8 +73,9 @@ const void* port_vr_transit_host(void) {
     return sTransitHost;
 }
 
+extern "C" void port_game_set_pause_menu_open(int selecting);
 void port_vr_pause_menu(int selecting) {
-    (void)selecting;
+    port_game_set_pause_menu_open(selecting);
 }
 
 }  // extern "C"

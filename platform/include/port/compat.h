@@ -169,6 +169,12 @@ void port_skip_scene_change(void);
 void port_input_request_pause(void);
 int port_input_take_pause_request(void);
 void port_input_discard_pause_request(void);
+void port_input_request_unpause(void);
+int port_input_take_unpause_request(void);
+void port_input_discard_unpause_request(void);
+void port_game_update_hud_info(int inGame, int isObservatory, int stars, int coins, int starPieces, int lives, const char* stageName);
+void port_game_set_pause_menu_open(int selecting);
+int port_game_take_return_action(void);
 // The invert_camera setting: the D-pad's left and right swapped where they
 // turn the game camera round Mario (and nowhere else: pages and menus keep
 // theirs), so pushing the right stick right turns the view to the right.

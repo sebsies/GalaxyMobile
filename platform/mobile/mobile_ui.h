@@ -178,6 +178,10 @@ private:
     std::string mCookLastInspectKey;
     int64_t mLastCookerPollNs = 0;
 
+    // Live Game Pause Menu Integration
+    bool mOpenedFromPauseMenu = false;
+    bool mRequestedPauseOnOpen = false;
+
     // Virtual Stick State
     int mStickPointerId = -1;
     float mStickBaseX = 0.0f;

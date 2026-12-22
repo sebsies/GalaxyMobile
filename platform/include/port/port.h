@@ -271,6 +271,28 @@ int port_cooker_get_riiv_packs(PortRiivPack* outPacks, int maxPacks);
 int port_cooker_get_riiv_opts(int packIdx, PortRiivOpt* outOpts, int maxOpts);
 int port_cooker_is_running(void);
 
+// ---------------------------------------------------------------------------
+// Live Game Pause Menu & HUD Integration (wpad.cpp / PauseMenu.cpp / GameScene.cpp)
+// ---------------------------------------------------------------------------
+typedef struct PortGameHudInfo {
+    int inGame;
+    int isObservatory;
+    int pauseMenuSelecting;
+    int stars;
+    int coins;
+    int starPieces;
+    int lives;
+    char stageName[64];
+} PortGameHudInfo;
+
+void port_input_request_pause(void);
+void port_input_request_unpause(void);
+void port_game_set_pause_menu_open(int selecting);
+int port_game_is_pause_menu_open(void);
+void port_game_get_hud_info(PortGameHudInfo* outInfo);
+void port_game_request_return_action(int action); // 1 = Back to Observatory (or Title if in Observatory)
+int port_game_take_return_action(void);
+
 
 // Frame-time statistics (platform/src/port/perf.cpp), logged every 10 s.
 void port_perf_frame_begin(void);      // the game thread starts a frame
