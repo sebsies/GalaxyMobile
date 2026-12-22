@@ -69,6 +69,18 @@ struct MobileApp {
     PortPadState touchPad{};
     uint32_t gamepadKeyButtons = 0;
     uint32_t gamepadAxisButtons = 0;
+    int32_t heldPadKeys[32] = {};
+    int heldPadKeyCount = 0;
+    uint32_t heldPadAxisBits = 0;
+    uint32_t prevCaptureAxisBits = 0;
+    bool prevPadRecenterHeld = false;
+    bool prevPadSettingsHeld = false;
+    float rawLeftStickX = 0.0f;
+    float rawLeftStickY = 0.0f;
+    float rawRightStickX = 0.0f;
+    float rawRightStickY = 0.0f;
+    float rawLTrigVal = 0.0f;
+    float rawRTrigVal = 0.0f;
     float gamepadStickX = 0.0f;
     float gamepadStickY = 0.0f;
     float gamepadRightStickX = 0.0f;
@@ -714,7 +726,7 @@ void syncMergedPad(MobileApp& a) {
     uint32_t nonCamButtons = rawButtons & ~(0x0001u | 0x0002u);
 
     // Right Stick Vertical: Up for First-Person, Down for Center Camera & Exit FP (Camera mode only)
-    if (!mobile_ui::get().settings().rightStickPointer) {
+    if (mobile_ui::get().settings().padRightStickMode == 1) {
         if (a.gamepadRightStickY < -0.45f) {
             nonCamButtons |= 0x0008; // WPAD_BUTTON_UP
         } else if (a.gamepadRightStickY > 0.45f) {
@@ -743,20 +755,20 @@ void updateRightStickPointer(MobileApp& a, int64_t nowNs) {
     if (dt > 0.05f) {
         dt = 0.05f;
     }
-    if (!mobile_ui::get().settings().rightStickPointer || mobile_ui::get().isSettingsOpen()) {
+    if (mobile_ui::get().settings().padRightStickMode != 0 || mobile_ui::get().isSettingsOpen()) {
         return;
     }
 
     float rx = a.gamepadRightStickX;
     float ry = a.gamepadRightStickY;
     float mag = sqrtf(rx * rx + ry * ry);
-    constexpr float kDeadzone = 0.15f;
-    if (mag <= kDeadzone) {
+    // Deadzone is already applied by recomputeGamepadFromBindings() using s.padRightDeadzone.
+    if (mag <= 0.001f) {
         return;
     }
 
     float clampedMag = std::min(1.0f, mag);
-    float norm = (clampedMag - kDeadzone) / (1.0f - kDeadzone);
+    float norm = clampedMag;
     float curved = norm * (0.45f + 0.55f * norm);
     float dirX = rx / mag;
     float dirY = ry / mag;
@@ -774,6 +786,168 @@ void updateRightStickPointer(MobileApp& a, int64_t nowNs) {
     mobile_ui::get().setPointer(a.touchPad.pointerX, a.touchPad.pointerY);
 }
 
+namespace {
+uint32_t padAxisBit(int32_t bindCode) {
+    if (bindCode >= -14 && bindCode <= -1) {
+        return 1u << (uint32_t)(-bindCode - 1);
+    }
+    return 0u;
+}
+
+bool padHasHeldKey(const MobileApp& a, int32_t keyCode) {
+    for (int i = 0; i < a.heldPadKeyCount; i++) {
+        if (a.heldPadKeys[i] == keyCode) return true;
+    }
+    return false;
+}
+
+void padSetHeldKey(MobileApp& a, int32_t keyCode, bool down) {
+    for (int i = 0; i < a.heldPadKeyCount; i++) {
+        if (a.heldPadKeys[i] == keyCode) {
+            if (!down) {
+                a.heldPadKeys[i] = a.heldPadKeys[--a.heldPadKeyCount];
+            }
+            return;
+        }
+    }
+    if (down && a.heldPadKeyCount < 32) {
+        a.heldPadKeys[a.heldPadKeyCount++] = keyCode;
+    }
+}
+
+bool padIsCodeExplicitlyBound(const mobile_ui::Settings& s, int32_t code) {
+    for (int act = 0; act < mobile_ui::kPadActionCount; act++) {
+        for (int sl = 0; sl < mobile_ui::kPadBindSlots; sl++) {
+            if (s.padBindings[act][sl] == code) return true;
+        }
+    }
+    return false;
+}
+
+bool padIsCodeActive(const MobileApp& a, const mobile_ui::Settings& s, int32_t code) {
+    if (code == mobile_ui::PAD_BIND_NONE) return false;
+    if (code > 0) {
+        if (padHasHeldKey(a, code)) return true;
+        // Seamless trigger & D-pad compatibility unless the counterpart is explicitly mapped elsewhere.
+        if (code == AKEYCODE_BUTTON_L2 && (a.heldPadAxisBits & padAxisBit(mobile_ui::PAD_BIND_L2_ANALOG)) &&
+            !padIsCodeExplicitlyBound(s, mobile_ui::PAD_BIND_L2_ANALOG)) return true;
+        if (code == AKEYCODE_BUTTON_R2 && (a.heldPadAxisBits & padAxisBit(mobile_ui::PAD_BIND_R2_ANALOG)) &&
+            !padIsCodeExplicitlyBound(s, mobile_ui::PAD_BIND_R2_ANALOG)) return true;
+        return false;
+    }
+    if (a.heldPadAxisBits & padAxisBit(code)) return true;
+    if (code == mobile_ui::PAD_BIND_L2_ANALOG && padHasHeldKey(a, AKEYCODE_BUTTON_L2) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_BUTTON_L2)) return true;
+    if (code == mobile_ui::PAD_BIND_R2_ANALOG && padHasHeldKey(a, AKEYCODE_BUTTON_R2) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_BUTTON_R2)) return true;
+    if (code == mobile_ui::PAD_BIND_HAT_DOWN && padHasHeldKey(a, AKEYCODE_DPAD_DOWN) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_DPAD_DOWN)) return true;
+    if (code == mobile_ui::PAD_BIND_HAT_UP && padHasHeldKey(a, AKEYCODE_DPAD_UP) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_DPAD_UP)) return true;
+    if (code == mobile_ui::PAD_BIND_HAT_LEFT && padHasHeldKey(a, AKEYCODE_DPAD_LEFT) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_DPAD_LEFT)) return true;
+    if (code == mobile_ui::PAD_BIND_HAT_RIGHT && padHasHeldKey(a, AKEYCODE_DPAD_RIGHT) &&
+        !padIsCodeExplicitlyBound(s, AKEYCODE_DPAD_RIGHT)) return true;
+    return false;
+}
+
+void applyRadialDeadzone(float x, float y, float dz, float& ox, float& oy) {
+    float mag = sqrtf(x * x + y * y);
+    if (mag <= dz || mag < 1e-5f) {
+        ox = 0.0f;
+        oy = 0.0f;
+        return;
+    }
+    float clamped = std::min(1.0f, mag);
+    float scaled = (clamped - dz) / std::max(0.05f, 1.0f - dz);
+    ox = (x / mag) * scaled;
+    oy = (y / mag) * scaled;
+}
+
+void recomputeGamepadFromBindings(MobileApp& a) {
+    const auto& s = mobile_ui::get().settings();
+
+    // Sticks (with Swap L/R, per-stick radial deadzone, and right-stick inversion)
+    float lx = s.padSwapSticks ? a.rawRightStickX : a.rawLeftStickX;
+    float ly = s.padSwapSticks ? a.rawRightStickY : a.rawLeftStickY;
+    float rx = s.padSwapSticks ? a.rawLeftStickX  : a.rawRightStickX;
+    float ry = s.padSwapSticks ? a.rawLeftStickY  : a.rawRightStickY;
+
+    float dlx = 0.0f, dly = 0.0f, drx = 0.0f, dry = 0.0f;
+    applyRadialDeadzone(lx, ly, s.padLeftDeadzone, dlx, dly);
+    applyRadialDeadzone(rx, ry, s.padRightDeadzone, drx, dry);
+    if (s.padInvertRightX) drx = -drx;
+    if (s.padInvertRightY) dry = -dry;
+
+    if (mobile_ui::get().isControllerMappingOpen()) {
+        a.gamepadStickX = 0.0f;
+        a.gamepadStickY = 0.0f;
+        a.gamepadRightStickX = 0.0f;
+        a.gamepadRightStickY = 0.0f;
+        a.gamepadKeyButtons = 0;
+        a.gamepadAxisButtons = 0;
+        a.gamepadCameraPulsedButtons = 0;
+        a.camRepeatLeft = 0;
+        a.camRepeatRight = 0;
+        return;
+    }
+
+    a.gamepadStickX = dlx;
+    a.gamepadStickY = -dly;
+    a.gamepadRightStickX = drx;
+    a.gamepadRightStickY = dry;
+
+    auto isActionHeld = [&](int act) -> bool {
+        for (int sl = 0; sl < mobile_ui::kPadBindSlots; sl++) {
+            if (padIsCodeActive(a, s, s.padBindings[act][sl])) return true;
+        }
+        return false;
+    };
+
+    uint32_t btns = 0;
+    if (isActionHeld(mobile_ui::PAD_ACT_JUMP))         btns |= 0x0800u;
+    if (isActionHeld(mobile_ui::PAD_ACT_SHOOT))        btns |= 0x0400u;
+    if (isActionHeld(mobile_ui::PAD_ACT_SPIN) ||
+        isActionHeld(mobile_ui::PAD_ACT_SPIN_ALT))     btns |= 0x0020u;
+    if (isActionHeld(mobile_ui::PAD_ACT_CROUCH))       btns |= 0x2000u;
+    if (isActionHeld(mobile_ui::PAD_ACT_CENTER_CAM))   btns |= (0x4000u | 0x0004u);
+    if (isActionHeld(mobile_ui::PAD_ACT_FIRST_PERSON)) btns |= 0x0008u;
+    if (isActionHeld(mobile_ui::PAD_ACT_CAM_LEFT))     btns |= 0x0001u;
+    if (isActionHeld(mobile_ui::PAD_ACT_CAM_RIGHT))    btns |= 0x0002u;
+    if (isActionHeld(mobile_ui::PAD_ACT_PAUSE))        btns |= 0x0010u;
+    if (isActionHeld(mobile_ui::PAD_ACT_MAP))          btns |= 0x1000u;
+
+    bool recenterHeld = isActionHeld(mobile_ui::PAD_ACT_RECENTER_PTR);
+    if (recenterHeld && !a.prevPadRecenterHeld) {
+        a.touchPad.pointerX = 0.0f;
+        a.touchPad.pointerY = 0.0f;
+        a.touchPad.pointerValid = 1;
+        mobile_ui::get().setPointer(0.0f, 0.0f);
+    }
+    a.prevPadRecenterHeld = recenterHeld;
+
+    bool settingsHeld = isActionHeld(mobile_ui::PAD_ACT_OPEN_SETTINGS);
+    if (settingsHeld && !a.prevPadSettingsHeld) {
+        if (mobile_ui::get().isSettingsOpen()) mobile_ui::get().closeSettings(true);
+        else mobile_ui::get().openSettings();
+        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+    }
+    a.prevPadSettingsHeld = settingsHeld;
+
+    a.gamepadKeyButtons = btns;
+    a.gamepadAxisButtons = 0;
+
+    uint32_t rawCam = a.touchPad.buttons | a.gamepadKeyButtons;
+    bool rightStickCam = (s.padRightStickMode == 1);
+    bool wantLeft = (rawCam & 0x0001u) != 0 || (rightStickCam && a.gamepadRightStickX < -0.35f);
+    bool wantRight = (rawCam & 0x0002u) != 0 || (rightStickCam && a.gamepadRightStickX > 0.35f);
+    if (wantLeft && a.camRepeatLeft == 0) a.gamepadCameraPulsedButtons |= 0x0001;
+    else if (!wantLeft) { a.gamepadCameraPulsedButtons &= ~0x0001; a.camRepeatLeft = 0; }
+    if (wantRight && a.camRepeatRight == 0) a.gamepadCameraPulsedButtons |= 0x0002;
+    else if (!wantRight) { a.gamepadCameraPulsedButtons &= ~0x0002; a.camRepeatRight = 0; }
+}
+}  // namespace
+
 int32_t onInput(android_app* app, AInputEvent* event) {
     MobileApp* a = (MobileApp*)app->userData;
     if (!a) return 0;
@@ -787,23 +961,8 @@ int32_t onInput(android_app* app, AInputEvent* event) {
         if (!isPointer) {
             float stickX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_X, 0);
             float stickY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Y, 0);
-            if (fabsf(stickX) > 0.15f || fabsf(stickY) > 0.15f) {
-                a->gamepadStickX = stickX;
-                a->gamepadStickY = -stickY;
-            } else {
-                a->gamepadStickX = 0.0f;
-                a->gamepadStickY = 0.0f;
-            }
-
-            uint32_t axisBtns = 0;
-
-            // D-Pad Hat Axes (standard on Xbox, DualShock/DualSense, Switch Pro, 8BitDo, Razer Kishi)
-            float hatX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
-            float hatY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
-            if (hatX < -0.45f) axisBtns |= 0x0001; // D-Pad Left (Camera Orbit Left)
-            if (hatX >  0.45f) axisBtns |= 0x0002; // D-Pad Right (Camera Orbit Right)
-            if (hatY < -0.45f) axisBtns |= 0x0008; // D-Pad Up (First-Person Camera)
-            if (hatY >  0.45f) axisBtns |= (0x4000 | 0x0004); // D-Pad Down (Center Camera & Exit FP)
+            a->rawLeftStickX = stickX;
+            a->rawLeftStickY = stickY;
 
             int32_t devId = AInputEvent_getDeviceId(event);
             if (devId != a->lastGamepadDeviceId) {
@@ -813,7 +972,7 @@ int32_t onInput(android_app* app, AInputEvent* event) {
                 a->gamepadSawCenterZ = false;
             }
 
-            // Right Stick Control (Star Pointer or Camera)
+            // Right Stick Control (Star Pointer, Camera, or Off)
             float valZ  = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Z, 0);
             float valRz = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RZ, 0);
             float valRx = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RX, 0);
@@ -842,21 +1001,17 @@ int32_t onInput(android_app* app, AInputEvent* event) {
 
             float rightX = 0.0f;
             float rightY = 0.0f;
-
-            if (!zIsTrigger && (fabsf(valZ) > 0.10f || fabsf(valRz) > 0.10f)) {
-                // AXIS_Z / AXIS_RZ is active right stick (standard AOSP)
+            if (!zIsTrigger && (fabsf(valZ) > 0.03f || fabsf(valRz) > 0.03f)) {
                 rightX = valZ;
                 rightY = valRz;
-            } else if (!rxMirrorsTrigger && (fabsf(valRx) > 0.10f || fabsf(valRy) > 0.10f)) {
-                // AXIS_RX / AXIS_RY is active right stick
+            } else if (!rxMirrorsTrigger && (fabsf(valRx) > 0.03f || fabsf(valRy) > 0.03f)) {
                 rightX = valRx;
                 rightY = valRy;
             }
+            a->rawRightStickX = rightX;
+            a->rawRightStickY = rightY;
 
-            a->gamepadRightStickX = rightX;
-            a->gamepadRightStickY = rightY;
-
-            // Analog Triggers (L2/LT = Crouch/Ground Pound, R2/RT = Spin)
+            // Analog Triggers
             float lTrig = std::max(
                 rawLTrig,
                 (zIsTrigger && valZ > -0.9f) ? ((valZ + 1.0f) * 0.5f) : 0.0f
@@ -865,26 +1020,73 @@ int32_t onInput(android_app* app, AInputEvent* event) {
                 rawRTrig,
                 (zIsTrigger && valRz > -0.9f) ? ((valRz + 1.0f) * 0.5f) : 0.0f
             );
+            a->rawLTrigVal = lTrig;
+            a->rawRTrigVal = rTrig;
 
-            if (lTrig > 0.30f) {
-                axisBtns |= 0x2000;
+            const auto& s = mobile_ui::get().settings();
+            float trigThr = s.padTriggerThreshold;
+            float hatX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
+            float hatY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
+
+            uint32_t axisBits = 0;
+            if (hatX < -0.45f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_LEFT);
+            if (hatX >  0.45f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_RIGHT);
+            if (hatY < -0.45f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_UP);
+            if (hatY >  0.45f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_DOWN);
+            if (lTrig > trigThr) axisBits |= padAxisBit(mobile_ui::PAD_BIND_L2_ANALOG);
+            if (rTrig > trigThr) axisBits |= padAxisBit(mobile_ui::PAD_BIND_R2_ANALOG);
+            if (stickX < -0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_LS_LEFT);
+            if (stickX >  0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_LS_RIGHT);
+            if (stickY < -0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_LS_UP);
+            if (stickY >  0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_LS_DOWN);
+            if (rightX < -0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_RS_LEFT);
+            if (rightX >  0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_RS_RIGHT);
+            if (rightY < -0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_RS_UP);
+            if (rightY >  0.55f) axisBits |= padAxisBit(mobile_ui::PAD_BIND_RS_DOWN);
+            a->heldPadAxisBits = axisBits;
+
+            // Axis bind capture (edge-triggered so resting axes don't immediately capture)
+            uint32_t capBits = 0;
+            if (hatX < -0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_LEFT);
+            if (hatX >  0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_RIGHT);
+            if (hatY < -0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_UP);
+            if (hatY >  0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_HAT_DOWN);
+            if (lTrig > 0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_L2_ANALOG);
+            if (rTrig > 0.50f) capBits |= padAxisBit(mobile_ui::PAD_BIND_R2_ANALOG);
+            if (stickX < -0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_LS_LEFT);
+            if (stickX >  0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_LS_RIGHT);
+            if (stickY < -0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_LS_UP);
+            if (stickY >  0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_LS_DOWN);
+            if (rightX < -0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_RS_LEFT);
+            if (rightX >  0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_RS_RIGHT);
+            if (rightY < -0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_RS_UP);
+            if (rightY >  0.70f) capBits |= padAxisBit(mobile_ui::PAD_BIND_RS_DOWN);
+            uint32_t newlyAxis = capBits & ~a->prevCaptureAxisBits;
+            a->prevCaptureAxisBits = capBits;
+
+            if (mobile_ui::get().isListeningForBind()) {
+                if (newlyAxis != 0) {
+                    for (int32_t code = -1; code >= -14; code--) {
+                        if (newlyAxis & padAxisBit(code)) {
+                            mobile_ui::get().handleBindCaptureAxis(code);
+                            break;
+                        }
+                    }
+                }
+                return 1;
             }
-            if (rTrig > 0.30f) {
-                axisBtns |= 0x0020;  // WPAD_BUTTON_SPIN
+            if (mobile_ui::get().isControllerMappingOpen() && newlyAxis != 0) {
+                for (int32_t code = -1; code >= -14; code--) {
+                    if (newlyAxis & padAxisBit(code)) {
+                        char lbl[32];
+                        mobile_ui::padBindName(code, lbl, sizeof(lbl));
+                        mobile_ui::get().notifyGamepadInputLabel(lbl);
+                        break;
+                    }
+                }
             }
 
-            a->gamepadAxisButtons = axisBtns;
-
-            // Immediate responsive pulse for newly pressed camera directions
-            uint32_t rawCam = a->touchPad.buttons | a->gamepadKeyButtons | a->gamepadAxisButtons;
-            bool rightStickCam = !mobile_ui::get().settings().rightStickPointer;
-            bool wantLeft = (rawCam & 0x0001u) != 0 || (rightStickCam && a->gamepadRightStickX < -0.35f);
-            bool wantRight = (rawCam & 0x0002u) != 0 || (rightStickCam && a->gamepadRightStickX > 0.35f);
-            if (wantLeft && a->camRepeatLeft == 0) a->gamepadCameraPulsedButtons |= 0x0001;
-            else if (!wantLeft) { a->gamepadCameraPulsedButtons &= ~0x0001; a->camRepeatLeft = 0; }
-            if (wantRight && a->camRepeatRight == 0) a->gamepadCameraPulsedButtons |= 0x0002;
-            else if (!wantRight) { a->gamepadCameraPulsedButtons &= ~0x0002; a->camRepeatRight = 0; }
-
+            recomputeGamepadFromBindings(*a);
             syncMergedPad(*a);
             port_input_set(0, &a->pad);
             return 1;
@@ -917,87 +1119,48 @@ int32_t onInput(android_app* app, AInputEvent* event) {
 
         int32_t keyAction = AKeyEvent_getAction(event);
         bool down = (keyAction == AKEY_EVENT_ACTION_DOWN);
+        int32_t repeat = AKeyEvent_getRepeatCount(event);
 
-        switch (keyCode) {
-        case AKEYCODE_BUTTON_A:
-        case AKEYCODE_DPAD_CENTER:
-            if (down) a->gamepadKeyButtons |= 0x0800;  // A (Jump / Confirm)
-            else a->gamepadKeyButtons &= ~0x0800;
-            break;
-        case AKEYCODE_BUTTON_B:
-            if (down) a->gamepadKeyButtons |= 0x0400;  // B (Shoot Star Bit / Cancel)
-            else a->gamepadKeyButtons &= ~0x0400;
-            break;
-        case AKEYCODE_BUTTON_X:
-            if (down) a->gamepadKeyButtons |= 0x0020;  // Spin button
-            else a->gamepadKeyButtons &= ~0x0020;
-            break;
-        case AKEYCODE_BUTTON_Y:
-            if (down) a->gamepadKeyButtons |= (0x0020 | 0x1000);  // Spin + Minus
-            else a->gamepadKeyButtons &= ~(0x0020 | 0x1000);
-            break;
-        case AKEYCODE_BUTTON_L1:
-        case AKEYCODE_BUTTON_L2:
-            if (down) a->gamepadKeyButtons |= 0x2000;  // Z (crouch / ground pound)
-            else a->gamepadKeyButtons &= ~0x2000;
-            break;
-        case AKEYCODE_BUTTON_THUMBL:
-            if (down) a->gamepadKeyButtons |= (0x4000 | 0x0004);  // L3: Center Camera behind player & Exit FP
-            else a->gamepadKeyButtons &= ~(0x4000 | 0x0004);
-            break;
-        case AKEYCODE_BUTTON_R1:
-        case AKEYCODE_BUTTON_R2:
-        case AKEYCODE_BUTTON_THUMBR:
-            if (down) a->gamepadKeyButtons |= 0x0020;  // Spin button
-            else a->gamepadKeyButtons &= ~0x0020;
-            break;
-        case AKEYCODE_BUTTON_START:
-        case AKEYCODE_MENU:
-            if (down) a->gamepadKeyButtons |= 0x0010;  // Plus / Pause
-            else a->gamepadKeyButtons &= ~0x0010;
-            break;
-        case AKEYCODE_BUTTON_SELECT:
-        case AKEYCODE_BUTTON_MODE:
-            if (down) a->gamepadKeyButtons |= 0x1000;  // Minus / C
-            else a->gamepadKeyButtons &= ~0x1000;
-            break;
-        case AKEYCODE_DPAD_UP:
-            if (down) a->gamepadKeyButtons |= 0x0008;
-            else a->gamepadKeyButtons &= ~0x0008;
-            break;
-        case AKEYCODE_DPAD_DOWN:
-            if (down) a->gamepadKeyButtons |= (0x4000 | 0x0004); // D-Pad Down: Center camera & Exit FP
-            else a->gamepadKeyButtons &= ~(0x4000 | 0x0004);
-            break;
-        case AKEYCODE_DPAD_LEFT:
-            if (down) a->gamepadKeyButtons |= 0x0001;
-            else a->gamepadKeyButtons &= ~0x0001;
-            break;
-        case AKEYCODE_DPAD_RIGHT:
-            if (down) a->gamepadKeyButtons |= 0x0002;
-            else a->gamepadKeyButtons &= ~0x0002;
-            break;
-        case AKEYCODE_BACK:
+        // Live bind capture intercepts any button/key before normal mapping runs.
+        if (mobile_ui::get().isListeningForBind()) {
+            if (down && repeat == 0) {
+                mobile_ui::get().handleBindCaptureKey(keyCode);
+            }
+            return 1;
+        }
+
+        if (keyCode == AKEYCODE_BACK) {
             // Never let the Android Back button or edge gesture finish/exit the game activity.
-            if (down && AKeyEvent_getRepeatCount(event) == 0) {
+            if (down && repeat == 0) {
                 if (mobile_ui::get().handleBackButton()) {
                     mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 }
             }
             return 1;
-        default:
+        }
+
+        padSetHeldKey(*a, keyCode, down);
+        if (mobile_ui::get().isControllerMappingOpen()) {
+            if (down && repeat == 0) {
+                char lbl[32];
+                mobile_ui::padBindName(keyCode, lbl, sizeof(lbl));
+                mobile_ui::get().notifyGamepadInputLabel(lbl);
+            }
+            recomputeGamepadFromBindings(*a);
+            syncMergedPad(*a);
+            port_input_set(0, &a->pad);
+            return 1;
+        }
+
+        bool isBound = padIsCodeExplicitlyBound(mobile_ui::get().settings(), keyCode) ||
+                       keyCode == AKEYCODE_BUTTON_L2 || keyCode == AKEYCODE_BUTTON_R2 ||
+                       keyCode == AKEYCODE_DPAD_UP || keyCode == AKEYCODE_DPAD_DOWN ||
+                       keyCode == AKEYCODE_DPAD_LEFT || keyCode == AKEYCODE_DPAD_RIGHT;
+        if (!isBound) {
             return 0;
         }
 
-        // Immediate responsive pulse for newly pressed camera directions
-        uint32_t rawCam = a->touchPad.buttons | a->gamepadKeyButtons | a->gamepadAxisButtons;
-        bool wantLeft = (rawCam & 0x0001u) != 0 || (a->gamepadRightStickX < -0.35f);
-        bool wantRight = (rawCam & 0x0002u) != 0 || (a->gamepadRightStickX > 0.35f);
-        if (wantLeft && a->camRepeatLeft == 0) a->gamepadCameraPulsedButtons |= 0x0001;
-        else if (!wantLeft) { a->gamepadCameraPulsedButtons &= ~0x0001; a->camRepeatLeft = 0; }
-        if (wantRight && a->camRepeatRight == 0) a->gamepadCameraPulsedButtons |= 0x0002;
-        else if (!wantRight) { a->gamepadCameraPulsedButtons &= ~0x0002; a->camRepeatRight = 0; }
-
+        recomputeGamepadFromBindings(*a);
         syncMergedPad(*a);
         port_input_set(0, &a->pad);
         return 1;
@@ -1029,6 +1192,17 @@ void clearHeldInputs(MobileApp& a) {
     a.touchPad.stickY = 0.0f;
     a.gamepadKeyButtons = 0;
     a.gamepadAxisButtons = 0;
+    a.heldPadKeyCount = 0;
+    a.heldPadAxisBits = 0;
+    a.prevCaptureAxisBits = 0;
+    a.prevPadRecenterHeld = false;
+    a.prevPadSettingsHeld = false;
+    a.rawLeftStickX = 0.0f;
+    a.rawLeftStickY = 0.0f;
+    a.rawRightStickX = 0.0f;
+    a.rawRightStickY = 0.0f;
+    a.rawLTrigVal = 0.0f;
+    a.rawRTrigVal = 0.0f;
     a.gamepadCameraPulsedButtons = 0;
     a.gamepadStickX = 0.0f;
     a.gamepadStickY = 0.0f;
@@ -1288,7 +1462,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                 a.lastCamTickNs += 16666667ll;
             }
             uint32_t rawButtons = a.touchPad.buttons | a.gamepadKeyButtons | a.gamepadAxisButtons;
-            bool rightStickCam = !mobile_ui::get().settings().rightStickPointer;
+            bool rightStickCam = (mobile_ui::get().settings().padRightStickMode == 1);
             bool wantCamLeft = (rawButtons & 0x0001u) != 0 || (rightStickCam && a.gamepadRightStickX < -0.35f);
             bool wantCamRight = (rawButtons & 0x0002u) != 0 || (rightStickCam && a.gamepadRightStickX > 0.35f);
 

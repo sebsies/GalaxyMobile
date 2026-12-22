@@ -20,6 +20,51 @@ struct UIVertex {
     float extra;  // rect: 0 = horiz/square, 1 = vert
 };
 
+// Unified bind code:
+//   0 = unbound ("None")
+//   > 0 = Android AKEYCODE_* key code
+//   < 0 = virtual analog hat / trigger / stick digital direction
+enum PadBindCode : int32_t {
+    PAD_BIND_NONE      = 0,
+    PAD_BIND_HAT_LEFT  = -1,
+    PAD_BIND_HAT_RIGHT = -2,
+    PAD_BIND_HAT_UP    = -3,
+    PAD_BIND_HAT_DOWN  = -4,
+    PAD_BIND_L2_ANALOG = -5,
+    PAD_BIND_R2_ANALOG = -6,
+    PAD_BIND_LS_LEFT   = -7,
+    PAD_BIND_LS_RIGHT  = -8,
+    PAD_BIND_LS_UP     = -9,
+    PAD_BIND_LS_DOWN   = -10,
+    PAD_BIND_RS_LEFT   = -11,
+    PAD_BIND_RS_RIGHT  = -12,
+    PAD_BIND_RS_UP     = -13,
+    PAD_BIND_RS_DOWN   = -14,
+};
+
+enum PadAction : int {
+    PAD_ACT_JUMP = 0,          // A (Jump / Confirm)       -> 0x0800
+    PAD_ACT_SHOOT,             // B (Star Bit / Cancel)    -> 0x0400
+    PAD_ACT_SPIN,              // Spin / Shake             -> 0x0020
+    PAD_ACT_SPIN_ALT,          // Spin (Alt)               -> 0x0020
+    PAD_ACT_CROUCH,            // Z (Crouch / Pound)       -> 0x2000
+    PAD_ACT_CENTER_CAM,        // C (Center Cam / Exit FP) -> 0x4000 | 0x0004
+    PAD_ACT_FIRST_PERSON,      // First-Person View        -> 0x0008
+    PAD_ACT_CAM_LEFT,          // Camera Orbit Left        -> 0x0001
+    PAD_ACT_CAM_RIGHT,         // Camera Orbit Right       -> 0x0002
+    PAD_ACT_PAUSE,             // Plus (+) / Pause         -> 0x0010
+    PAD_ACT_MAP,               // Minus (-) / Star Map     -> 0x1000
+    PAD_ACT_RECENTER_PTR,      // Recenter Star Pointer    -> port action
+    PAD_ACT_OPEN_SETTINGS,     // Toggle Settings Menu     -> port action
+    PAD_ACT_COUNT
+};
+
+static constexpr int kPadActionCount = PAD_ACT_COUNT;
+static constexpr int kPadBindSlots = 2;
+
+const char* padActionName(int action);
+void padBindName(int32_t code, char* out, size_t outSz);
+
 struct Settings {
     bool showControls = true;
     bool fullscreen = false;
@@ -41,6 +86,20 @@ struct Settings {
     bool rightStickPointer = true;
     float rightStickSensitivity = 1.0f;
     bool gyroTilt = true;
+
+    // Full Physical Controller Mapping
+    int32_t padBindings[kPadActionCount][kPadBindSlots] = {};
+    bool padSwapSticks = false;
+    float padLeftDeadzone = 0.15f;
+    float padRightDeadzone = 0.10f;
+    float padTriggerThreshold = 0.30f;
+    int padRightStickMode = 0; // 0 = Pointer, 1 = Camera, 2 = Off
+    bool padInvertRightX = false;
+    bool padInvertRightY = false;
+
+    void resetPadBindings(int preset = 0); // 0=Standard, 1=Nintendo, 2=Xbox/PS
+
+    Settings() { resetPadBindings(0); }
     bool showFpsCounter = false;
     float fpsOffsetX = 0.0f;
     float fpsOffsetY = 0.0f;
@@ -85,6 +144,11 @@ public:
     void openSettings();
     void openWarpView();
     bool handleBackButton();
+    bool isControllerMappingOpen() const { return mSettingsOpen && mPadMapOpen; }
+    bool isListeningForBind() const { return mSettingsOpen && mPadMapOpen && mPadListenAction >= 0; }
+    bool handleBindCaptureKey(int32_t keyCode);
+    bool handleBindCaptureAxis(int32_t bindCode);
+    void notifyGamepadInputLabel(const char* label);
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
     void setFps(float fps);
@@ -155,6 +219,23 @@ private:
     float mSwAnimHaptics = 0.0f;
     float mSwAnimFlightEverywhere = 0.0f;
     float mSwAnimFpsCounter = 0.0f;
+    float mSwAnimSwapSticks = 0.0f;
+    float mSwAnimInvertRightX = 0.0f;
+    float mSwAnimInvertRightY = 0.0f;
+
+    // Controller Mapping Sub-View
+    bool mPadMapOpen = false;
+    int mPadListenAction = -1;
+    int mPadListenSlot = -1;
+    int64_t mPadListenStartNs = 0;
+    char mPadLastInputLabel[40] = {};
+    float mPadScrollY = 0.0f;
+    float mPadScrollTarget = 0.0f;
+    float mPadMaxScroll = 0.0f;
+    bool mPadIsScrolling = false;
+    int mPadScrollPointerId = -1;
+    float mPadTouchStartY = 0.0f;
+    float mPadScrollStartOffset = 0.0f;
 
     // Netplay State (Local Wi-Fi & Online)
     bool mNetIsHosting = false;

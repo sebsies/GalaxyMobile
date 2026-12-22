@@ -184,7 +184,21 @@ enum UiHitKind {
     HIT_INST_START_MOD,
     HIT_INST_CANCEL_MOD,
     HIT_INST_DELETE_MOD,
-    HIT_GAME_RETURN_ASTRO
+    HIT_GAME_RETURN_ASTRO,
+    HIT_OPEN_PAD_MAP,
+    HIT_PAD_BACK,
+    HIT_PAD_BIND_SLOT,
+    HIT_PAD_CANCEL_BIND,
+    HIT_PAD_CLEAR_BIND,
+    HIT_PAD_PRESET,
+    HIT_PAD_RESET,
+    HIT_SEG_PAD_STICK_SWAP,
+    HIT_SEG_PAD_RS_MODE,
+    HIT_TOGGLE_PAD_INV_RX,
+    HIT_TOGGLE_PAD_INV_RY,
+    HIT_SLIDER_PAD_L_DZ,
+    HIT_SLIDER_PAD_R_DZ,
+    HIT_SLIDER_PAD_TRIG
 };
 
 struct Color {
@@ -438,10 +452,160 @@ GLuint compileShader(GLenum type, const char* src) {
 
 }  // namespace
 
+static const char* kPadActionIds[kPadActionCount] = {
+    "jump", "shoot", "spin", "spin_alt", "crouch",
+    "center_cam", "first_person", "cam_left", "cam_right",
+    "pause", "map", "recenter_ptr", "open_settings"
+};
+
+static const char* kPadActionLabels[kPadActionCount] = {
+    "Jump / Confirm (A)",
+    "Star Bit / Cancel (B)",
+    "Spin / Shake",
+    "Spin (Alt)",
+    "Crouch / Pound (Z)",
+    "Center Camera (C)",
+    "First-Person View",
+    "Camera Left",
+    "Camera Right",
+    "Pause (+)",
+    "Star Map (-)",
+    "Recenter Pointer",
+    "Open Settings"
+};
+
+const char* padActionName(int action) {
+    if (action >= 0 && action < kPadActionCount) return kPadActionLabels[action];
+    return "Action";
+}
+
+void padBindName(int32_t code, char* out, size_t outSz) {
+    if (!out || outSz == 0) return;
+    if (code == PAD_BIND_NONE) { snprintf(out, outSz, "None"); return; }
+    switch (code) {
+    case PAD_BIND_HAT_LEFT:  snprintf(out, outSz, "D-Left"); return;
+    case PAD_BIND_HAT_RIGHT: snprintf(out, outSz, "D-Right"); return;
+    case PAD_BIND_HAT_UP:    snprintf(out, outSz, "D-Up"); return;
+    case PAD_BIND_HAT_DOWN:  snprintf(out, outSz, "D-Down"); return;
+    case PAD_BIND_L2_ANALOG: snprintf(out, outSz, "L2 / LT"); return;
+    case PAD_BIND_R2_ANALOG: snprintf(out, outSz, "R2 / RT"); return;
+    case PAD_BIND_LS_LEFT:   snprintf(out, outSz, "LS-Left"); return;
+    case PAD_BIND_LS_RIGHT:  snprintf(out, outSz, "LS-Right"); return;
+    case PAD_BIND_LS_UP:     snprintf(out, outSz, "LS-Up"); return;
+    case PAD_BIND_LS_DOWN:   snprintf(out, outSz, "LS-Down"); return;
+    case PAD_BIND_RS_LEFT:   snprintf(out, outSz, "RS-Left"); return;
+    case PAD_BIND_RS_RIGHT:  snprintf(out, outSz, "RS-Right"); return;
+    case PAD_BIND_RS_UP:     snprintf(out, outSz, "RS-Up"); return;
+    case PAD_BIND_RS_DOWN:   snprintf(out, outSz, "RS-Down"); return;
+    case AKEYCODE_BUTTON_A:      snprintf(out, outSz, "A"); return;
+    case AKEYCODE_BUTTON_B:      snprintf(out, outSz, "B"); return;
+    case AKEYCODE_BUTTON_C:      snprintf(out, outSz, "C"); return;
+    case AKEYCODE_BUTTON_X:      snprintf(out, outSz, "X"); return;
+    case AKEYCODE_BUTTON_Y:      snprintf(out, outSz, "Y"); return;
+    case AKEYCODE_BUTTON_Z:      snprintf(out, outSz, "Z"); return;
+    case AKEYCODE_BUTTON_L1:     snprintf(out, outSz, "L1 / LB"); return;
+    case AKEYCODE_BUTTON_R1:     snprintf(out, outSz, "R1 / RB"); return;
+    case AKEYCODE_BUTTON_L2:     snprintf(out, outSz, "L2 Btn"); return;
+    case AKEYCODE_BUTTON_R2:     snprintf(out, outSz, "R2 Btn"); return;
+    case AKEYCODE_BUTTON_THUMBL: snprintf(out, outSz, "L3"); return;
+    case AKEYCODE_BUTTON_THUMBR: snprintf(out, outSz, "R3"); return;
+    case AKEYCODE_BUTTON_START:  snprintf(out, outSz, "Start"); return;
+    case AKEYCODE_BUTTON_SELECT: snprintf(out, outSz, "Select"); return;
+    case AKEYCODE_BUTTON_MODE:   snprintf(out, outSz, "Mode"); return;
+    case AKEYCODE_MENU:          snprintf(out, outSz, "Menu"); return;
+    case AKEYCODE_DPAD_UP:       snprintf(out, outSz, "Pad Up"); return;
+    case AKEYCODE_DPAD_DOWN:     snprintf(out, outSz, "Pad Dn"); return;
+    case AKEYCODE_DPAD_LEFT:     snprintf(out, outSz, "Pad L"); return;
+    case AKEYCODE_DPAD_RIGHT:    snprintf(out, outSz, "Pad R"); return;
+    case AKEYCODE_DPAD_CENTER:   snprintf(out, outSz, "Center"); return;
+    case AKEYCODE_SPACE:         snprintf(out, outSz, "Space"); return;
+    case AKEYCODE_ENTER:         snprintf(out, outSz, "Enter"); return;
+    case AKEYCODE_TAB:           snprintf(out, outSz, "Tab"); return;
+    case AKEYCODE_SHIFT_LEFT:    snprintf(out, outSz, "L-Shift"); return;
+    case AKEYCODE_SHIFT_RIGHT:   snprintf(out, outSz, "R-Shift"); return;
+    case AKEYCODE_CTRL_LEFT:     snprintf(out, outSz, "L-Ctrl"); return;
+    case AKEYCODE_CTRL_RIGHT:    snprintf(out, outSz, "R-Ctrl"); return;
+    case AKEYCODE_ALT_LEFT:      snprintf(out, outSz, "L-Alt"); return;
+    case AKEYCODE_ALT_RIGHT:     snprintf(out, outSz, "R-Alt"); return;
+    default: break;
+    }
+    if (code >= AKEYCODE_A && code <= AKEYCODE_Z) {
+        snprintf(out, outSz, "Key %c", (char)('A' + (code - AKEYCODE_A)));
+    } else if (code >= AKEYCODE_0 && code <= AKEYCODE_9) {
+        snprintf(out, outSz, "Key %c", (char)('0' + (code - AKEYCODE_0)));
+    } else if (code >= AKEYCODE_BUTTON_1 && code <= AKEYCODE_BUTTON_16) {
+        snprintf(out, outSz, "Btn %d", (int)(1 + (code - AKEYCODE_BUTTON_1)));
+    } else {
+        snprintf(out, outSz, "Key %d", (int)code);
+    }
+}
+
+void Settings::resetPadBindings(int preset) {
+    for (int a = 0; a < kPadActionCount; a++) {
+        padBindings[a][0] = PAD_BIND_NONE;
+        padBindings[a][1] = PAD_BIND_NONE;
+    }
+    padBindings[PAD_ACT_FIRST_PERSON][0] = PAD_BIND_HAT_UP;
+    padBindings[PAD_ACT_FIRST_PERSON][1] = AKEYCODE_DPAD_UP;
+    padBindings[PAD_ACT_CAM_LEFT][0]     = PAD_BIND_HAT_LEFT;
+    padBindings[PAD_ACT_CAM_LEFT][1]     = AKEYCODE_DPAD_LEFT;
+    padBindings[PAD_ACT_CAM_RIGHT][0]    = PAD_BIND_HAT_RIGHT;
+    padBindings[PAD_ACT_CAM_RIGHT][1]    = AKEYCODE_DPAD_RIGHT;
+    padBindings[PAD_ACT_PAUSE][0]        = AKEYCODE_BUTTON_START;
+    padBindings[PAD_ACT_PAUSE][1]        = AKEYCODE_MENU;
+    padBindings[PAD_ACT_MAP][0]          = AKEYCODE_BUTTON_SELECT;
+    padBindings[PAD_ACT_MAP][1]          = AKEYCODE_BUTTON_MODE;
+    padBindings[PAD_ACT_RECENTER_PTR][0] = AKEYCODE_BUTTON_THUMBR;
+    padBindings[PAD_ACT_OPEN_SETTINGS][0]= PAD_BIND_NONE;
+
+    if (preset == 1) {
+        // Nintendo (swaps A/B & X/Y so physical East/South/North match Nintendo layout)
+        padBindings[PAD_ACT_JUMP][0]       = AKEYCODE_BUTTON_B;
+        padBindings[PAD_ACT_JUMP][1]       = AKEYCODE_DPAD_CENTER;
+        padBindings[PAD_ACT_SHOOT][0]      = AKEYCODE_BUTTON_A;
+        padBindings[PAD_ACT_SPIN][0]       = AKEYCODE_BUTTON_Y;
+        padBindings[PAD_ACT_SPIN][1]       = AKEYCODE_BUTTON_X;
+        padBindings[PAD_ACT_SPIN_ALT][0]   = AKEYCODE_BUTTON_R1;
+        padBindings[PAD_ACT_SPIN_ALT][1]   = PAD_BIND_R2_ANALOG;
+        padBindings[PAD_ACT_CROUCH][0]     = AKEYCODE_BUTTON_L1;
+        padBindings[PAD_ACT_CROUCH][1]     = PAD_BIND_L2_ANALOG;
+        padBindings[PAD_ACT_CENTER_CAM][0] = AKEYCODE_BUTTON_THUMBL;
+        padBindings[PAD_ACT_CENTER_CAM][1] = PAD_BIND_HAT_DOWN;
+    } else if (preset == 2) {
+        // Triggers (ergonomic shoulder-focused)
+        padBindings[PAD_ACT_JUMP][0]         = AKEYCODE_BUTTON_A;
+        padBindings[PAD_ACT_JUMP][1]         = AKEYCODE_DPAD_CENTER;
+        padBindings[PAD_ACT_SHOOT][0]        = AKEYCODE_BUTTON_B;
+        padBindings[PAD_ACT_SPIN][0]         = PAD_BIND_R2_ANALOG;
+        padBindings[PAD_ACT_SPIN][1]         = AKEYCODE_BUTTON_R1;
+        padBindings[PAD_ACT_SPIN_ALT][0]     = AKEYCODE_BUTTON_X;
+        padBindings[PAD_ACT_CROUCH][0]       = PAD_BIND_L2_ANALOG;
+        padBindings[PAD_ACT_CROUCH][1]       = AKEYCODE_BUTTON_L1;
+        padBindings[PAD_ACT_CENTER_CAM][0]   = AKEYCODE_BUTTON_Y;
+        padBindings[PAD_ACT_CENTER_CAM][1]   = PAD_BIND_HAT_DOWN;
+        padBindings[PAD_ACT_FIRST_PERSON][0] = AKEYCODE_BUTTON_THUMBL;
+        padBindings[PAD_ACT_FIRST_PERSON][1] = PAD_BIND_HAT_UP;
+    } else {
+        // Standard (matches classic GalaxyMobile default)
+        padBindings[PAD_ACT_JUMP][0]       = AKEYCODE_BUTTON_A;
+        padBindings[PAD_ACT_JUMP][1]       = AKEYCODE_DPAD_CENTER;
+        padBindings[PAD_ACT_SHOOT][0]      = AKEYCODE_BUTTON_B;
+        padBindings[PAD_ACT_SPIN][0]       = AKEYCODE_BUTTON_X;
+        padBindings[PAD_ACT_SPIN][1]       = AKEYCODE_BUTTON_Y;
+        padBindings[PAD_ACT_SPIN_ALT][0]   = AKEYCODE_BUTTON_R1;
+        padBindings[PAD_ACT_SPIN_ALT][1]   = PAD_BIND_R2_ANALOG;
+        padBindings[PAD_ACT_CROUCH][0]     = AKEYCODE_BUTTON_L1;
+        padBindings[PAD_ACT_CROUCH][1]     = PAD_BIND_L2_ANALOG;
+        padBindings[PAD_ACT_CENTER_CAM][0] = AKEYCODE_BUTTON_THUMBL;
+        padBindings[PAD_ACT_CENTER_CAM][1] = PAD_BIND_HAT_DOWN;
+    }
+}
+
 void Settings::load(const std::string& path) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return;
     bool sawAspectMode = false;
+    bool sawRsMode = false;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
         char key[64];
@@ -464,6 +628,22 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "right_stick_pointer")) rightStickPointer = (val > 0.5f);
             else if (!strcmp(key, "right_stick_sensitivity")) rightStickSensitivity = std::max(0.50f, std::min(3.00f, val));
             else if (!strcmp(key, "gyro_tilt")) gyroTilt = (val > 0.5f);
+            else if (!strcmp(key, "pad_swap_sticks")) padSwapSticks = (val > 0.5f);
+            else if (!strcmp(key, "pad_left_deadzone")) padLeftDeadzone = std::max(0.05f, std::min(0.45f, val));
+            else if (!strcmp(key, "pad_right_deadzone")) padRightDeadzone = std::max(0.05f, std::min(0.45f, val));
+            else if (!strcmp(key, "pad_trigger_threshold")) padTriggerThreshold = std::max(0.10f, std::min(0.85f, val));
+            else if (!strcmp(key, "pad_right_stick_mode")) { padRightStickMode = std::max(0, std::min(2, (int)(val + 0.5f))); sawRsMode = true; }
+            else if (!strcmp(key, "pad_invert_right_x")) padInvertRightX = (val > 0.5f);
+            else if (!strcmp(key, "pad_invert_right_y")) padInvertRightY = (val > 0.5f);
+            else if (!strncmp(key, "pad_bind_", 9)) {
+                for (int a = 0; a < kPadActionCount; a++) {
+                    char k0[64], k1[64];
+                    snprintf(k0, sizeof(k0), "pad_bind_%s_0", kPadActionIds[a]);
+                    snprintf(k1, sizeof(k1), "pad_bind_%s_1", kPadActionIds[a]);
+                    if (!strcmp(key, k0)) { padBindings[a][0] = (int32_t)lroundf(val); break; }
+                    if (!strcmp(key, k1)) { padBindings[a][1] = (int32_t)lroundf(val); break; }
+                }
+            }
             else if (!strcmp(key, "show_fps_counter")) showFpsCounter = (val > 0.5f);
             else if (!strcmp(key, "fps_offset_x")) fpsOffsetX = val;
             else if (!strcmp(key, "fps_offset_y")) fpsOffsetY = val;
@@ -487,6 +667,11 @@ void Settings::load(const std::string& path) {
     } else {
         fullscreen = (aspectMode == 2);
     }
+    if (!sawRsMode) {
+        padRightStickMode = rightStickPointer ? 0 : 1;
+    } else {
+        rightStickPointer = (padRightStickMode == 0);
+    }
     LOGI("Loaded settings: show=%d, aspect=%d, op=%.2f, scale=%.2f, dpad=%d, skip=%d, infHp=%d, infPow=%d, hdUi=%d",
          showControls, aspectMode, opacity, scale, showDpad, modSkipCutscenes, modInfiniteHealth, modInfinitePowerup, hdUiTextures);
 }
@@ -508,9 +693,20 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "dpad_on_right=%d\n", dpadOnRight ? 1 : 0);
     fprintf(f, "dpad_offset_x=%.1f\n", dpadOffsetX);
     fprintf(f, "dpad_offset_y=%.1f\n", dpadOffsetY);
-    fprintf(f, "right_stick_pointer=%d\n", rightStickPointer ? 1 : 0);
+    fprintf(f, "right_stick_pointer=%d\n", (padRightStickMode == 0) ? 1 : 0);
     fprintf(f, "right_stick_sensitivity=%.2f\n", rightStickSensitivity);
     fprintf(f, "gyro_tilt=%d\n", gyroTilt ? 1 : 0);
+    fprintf(f, "pad_swap_sticks=%d\n", padSwapSticks ? 1 : 0);
+    fprintf(f, "pad_left_deadzone=%.2f\n", padLeftDeadzone);
+    fprintf(f, "pad_right_deadzone=%.2f\n", padRightDeadzone);
+    fprintf(f, "pad_trigger_threshold=%.2f\n", padTriggerThreshold);
+    fprintf(f, "pad_right_stick_mode=%d\n", padRightStickMode);
+    fprintf(f, "pad_invert_right_x=%d\n", padInvertRightX ? 1 : 0);
+    fprintf(f, "pad_invert_right_y=%d\n", padInvertRightY ? 1 : 0);
+    for (int a = 0; a < kPadActionCount; a++) {
+        fprintf(f, "pad_bind_%s_0=%d\n", kPadActionIds[a], (int)padBindings[a][0]);
+        fprintf(f, "pad_bind_%s_1=%d\n", kPadActionIds[a], (int)padBindings[a][1]);
+    }
     fprintf(f, "show_fps_counter=%d\n", showFpsCounter ? 1 : 0);
     fprintf(f, "fps_offset_x=%.1f\n", fpsOffsetX);
     fprintf(f, "fps_offset_y=%.1f\n", fpsOffsetY);
@@ -651,6 +847,9 @@ void UIOverlay::closeSettings(bool playCloseSe) {
     mRequestedPauseOnOpen = false;
     mSettingsOpen = false;
     mWarpMenuOpen = false;
+    mPadMapOpen = false;
+    mPadListenAction = -1;
+    mPadListenSlot = -1;
     mInstallerMode = 0;
     mActiveSliderKind = 0;
     mDirty = true;
@@ -690,8 +889,57 @@ void UIOverlay::openWarpView() {
     openSettings();
     if (mPlusEdition) {
         mWarpMenuOpen = true;
+        mPadMapOpen = false;
+        mPadListenAction = -1;
+        mPadListenSlot = -1;
         mWarpScrollY = 0.0f;
         mWarpScrollTarget = 0.0f;
+        mDirty = true;
+    }
+}
+
+bool UIOverlay::handleBindCaptureKey(int32_t keyCode) {
+    if (!isListeningForBind()) return false;
+    if (keyCode == AKEYCODE_VOLUME_UP || keyCode == AKEYCODE_VOLUME_DOWN || keyCode == AKEYCODE_VOLUME_MUTE) {
+        return false;
+    }
+    if (keyCode == AKEYCODE_BACK) {
+        mPadListenAction = -1;
+        mPadListenSlot = -1;
+        port_play_ui_se(PORT_UI_SE_CANCEL);
+        mDirty = true;
+        return true;
+    }
+    mSettings.padBindings[mPadListenAction][mPadListenSlot] = keyCode;
+    padBindName(keyCode, mPadLastInputLabel, sizeof(mPadLastInputLabel));
+    mPadListenAction = -1;
+    mPadListenSlot = -1;
+    if (!mSavePath.empty()) mSettings.save(mSavePath);
+    port_play_ui_se(PORT_UI_SE_DECIDE);
+    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+    mDirty = true;
+    return true;
+}
+
+bool UIOverlay::handleBindCaptureAxis(int32_t bindCode) {
+    if (!isListeningForBind()) return false;
+    if (bindCode == PAD_BIND_NONE) return false;
+    if ((monotonicNowNs() - mPadListenStartNs) < 120000000LL) return true;
+    mSettings.padBindings[mPadListenAction][mPadListenSlot] = bindCode;
+    padBindName(bindCode, mPadLastInputLabel, sizeof(mPadLastInputLabel));
+    mPadListenAction = -1;
+    mPadListenSlot = -1;
+    if (!mSavePath.empty()) mSettings.save(mSavePath);
+    port_play_ui_se(PORT_UI_SE_DECIDE);
+    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+    mDirty = true;
+    return true;
+}
+
+void UIOverlay::notifyGamepadInputLabel(const char* label) {
+    if (!mPadMapOpen || !label) return;
+    if (strncmp(mPadLastInputLabel, label, sizeof(mPadLastInputLabel)) != 0) {
+        snprintf(mPadLastInputLabel, sizeof(mPadLastInputLabel), "%s", label);
         mDirty = true;
     }
 }
@@ -708,6 +956,19 @@ bool UIOverlay::handleBackButton() {
         return true;
     }
     if (mSettingsOpen) {
+        if (mPadMapOpen) {
+            if (mPadListenAction >= 0) {
+                mPadListenAction = -1;
+                mPadListenSlot = -1;
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mDirty = true;
+                return true;
+            }
+            mPadMapOpen = false;
+            port_play_ui_se(PORT_UI_SE_CANCEL);
+            mDirty = true;
+            return true;
+        }
         if (mWarpMenuOpen) {
             mWarpMenuOpen = false;
             port_play_ui_se(PORT_UI_SE_CANCEL);
@@ -1281,6 +1542,33 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                     port_play_ui_se(PORT_UI_SE_TICK);
                 }
+            } else if (sliderKind == HIT_SLIDER_PAD_L_DZ) {
+                float newDz = std::max(0.05f, std::min(0.45f, roundf((0.05f + t * 0.40f) * 100.0f) * 0.01f));
+                if (fabsf(newDz - mSettings.padLeftDeadzone) > 0.005f) {
+                    mSettings.padLeftDeadzone = newDz;
+                    if (((int)lroundf(newDz * 100.0f)) % 5 == 0) {
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                    }
+                }
+            } else if (sliderKind == HIT_SLIDER_PAD_R_DZ) {
+                float newDz = std::max(0.05f, std::min(0.45f, roundf((0.05f + t * 0.40f) * 100.0f) * 0.01f));
+                if (fabsf(newDz - mSettings.padRightDeadzone) > 0.005f) {
+                    mSettings.padRightDeadzone = newDz;
+                    if (((int)lroundf(newDz * 100.0f)) % 5 == 0) {
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                    }
+                }
+            } else if (sliderKind == HIT_SLIDER_PAD_TRIG) {
+                float newThr = std::max(0.10f, std::min(0.85f, roundf((0.10f + t * 0.75f) * 100.0f) * 0.01f));
+                if (fabsf(newThr - mSettings.padTriggerThreshold) > 0.005f) {
+                    mSettings.padTriggerThreshold = newThr;
+                    if (((int)lroundf(newThr * 100.0f)) % 5 == 0) {
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                    }
+                }
             }
             mDirty = true;
         };
@@ -1437,10 +1725,105 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 saveNow = true;
                 break;
             case HIT_SEG_RIGHT_STICK_MODE:
-                mSettings.rightStickPointer = (hb.arg0 == 0);
+                mSettings.padRightStickMode = std::max(0, std::min(2, hb.arg0));
+                mSettings.rightStickPointer = (mSettings.padRightStickMode == 0);
                 port_play_ui_se(PORT_UI_SE_TICK);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
+                break;
+            case HIT_OPEN_PAD_MAP:
+                mPadMapOpen = true;
+                mPadListenAction = -1;
+                mPadListenSlot = -1;
+                mPadScrollY = 0.0f;
+                mPadScrollTarget = 0.0f;
+                port_play_ui_se(PORT_UI_SE_WINDOW_OPEN);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_PAD_BACK:
+                if (mPadListenAction >= 0) {
+                    mPadListenAction = -1;
+                    mPadListenSlot = -1;
+                } else {
+                    mPadMapOpen = false;
+                }
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_PAD_BIND_SLOT:
+                if (hb.arg0 >= 0 && hb.arg0 < kPadActionCount && hb.arg1 >= 0 && hb.arg1 < kPadBindSlots) {
+                    mPadListenAction = hb.arg0;
+                    mPadListenSlot = hb.arg1;
+                    mPadListenStartNs = monotonicNowNs();
+                    port_play_ui_se(PORT_UI_SE_DECIDE);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                break;
+            case HIT_PAD_CANCEL_BIND:
+                mPadListenAction = -1;
+                mPadListenSlot = -1;
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_PAD_CLEAR_BIND:
+                if (mPadListenAction >= 0 && mPadListenAction < kPadActionCount &&
+                    mPadListenSlot >= 0 && mPadListenSlot < kPadBindSlots) {
+                    mSettings.padBindings[mPadListenAction][mPadListenSlot] = PAD_BIND_NONE;
+                    mPadListenAction = -1;
+                    mPadListenSlot = -1;
+                    saveNow = true;
+                    port_play_ui_se(PORT_UI_SE_CANCEL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                break;
+            case HIT_PAD_PRESET:
+                mSettings.resetPadBindings(hb.arg0);
+                mPadListenAction = -1;
+                mPadListenSlot = -1;
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_TAB);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_PAD_RESET:
+                mSettings.resetPadBindings(0);
+                mSettings.padSwapSticks = false;
+                mSettings.padLeftDeadzone = 0.15f;
+                mSettings.padRightDeadzone = 0.10f;
+                mSettings.padTriggerThreshold = 0.30f;
+                mSettings.padRightStickMode = 0;
+                mSettings.rightStickPointer = true;
+                mSettings.padInvertRightX = false;
+                mSettings.padInvertRightY = false;
+                mPadListenAction = -1;
+                mPadListenSlot = -1;
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_SEG_PAD_STICK_SWAP:
+                mSettings.padSwapSticks = (hb.arg0 != 0);
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_SEG_PAD_RS_MODE:
+                mSettings.padRightStickMode = std::max(0, std::min(2, hb.arg0));
+                mSettings.rightStickPointer = (mSettings.padRightStickMode == 0);
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_TOGGLE_PAD_INV_RX:
+                mSettings.padInvertRightX = !mSettings.padInvertRightX;
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                break;
+            case HIT_TOGGLE_PAD_INV_RY:
+                mSettings.padInvertRightY = !mSettings.padInvertRightY;
+                saveNow = true;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 break;
             case HIT_SEG_TILT_MODE:
                 mSettings.gyroTilt = (hb.arg0 == 0);
@@ -1852,7 +2235,25 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                         return true;
                     }
                 }
-            } else if (!mWarpMenuOpen && mDrawerScrollPointerId >= 0) {
+            } else if (mPadMapOpen && mPadScrollPointerId >= 0) {
+                for (size_t i = 0; i < pointerCount; i++) {
+                    if (AMotionEvent_getPointerId(event, i) == mPadScrollPointerId) {
+                        float px = AMotionEvent_getX(event, i);
+                        float py = AMotionEvent_getY(event, i);
+                        if (mActiveSliderKind != 0) {
+                            applySliderAtX(mActiveSliderKind, px, mActiveSliderX0, mActiveSliderX1);
+                            return true;
+                        }
+                        float deltaY = py - mPadTouchStartY;
+                        if (fabsf(deltaY) > 6.0f * uiScale || mPadIsScrolling) {
+                            mPadIsScrolling = true;
+                            mPadScrollTarget = std::max(0.0f, std::min(mPadScrollStartOffset - deltaY, mPadMaxScroll));
+                            mDirty = true;
+                        }
+                        return true;
+                    }
+                }
+            } else if (!mWarpMenuOpen && !mPadMapOpen && mDrawerScrollPointerId >= 0) {
                 for (size_t i = 0; i < pointerCount; i++) {
                     if (AMotionEvent_getPointerId(event, i) == mDrawerScrollPointerId) {
                         float px = AMotionEvent_getX(event, i);
@@ -1889,7 +2290,22 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 mWarpIsScrolling = false;
                 mDirty = true;
                 return true;
-            } else if (!mWarpMenuOpen && liftedPid == mDrawerScrollPointerId) {
+            } else if (mPadMapOpen && liftedPid == mPadScrollPointerId) {
+                if (mActiveSliderKind != 0) {
+                    if (!mSavePath.empty()) mSettings.save(mSavePath);
+                } else if (!mPadIsScrolling && action != AMOTION_EVENT_ACTION_CANCEL) {
+                    float px = AMotionEvent_getX(event, pointerIndex);
+                    float py = AMotionEvent_getY(event, pointerIndex);
+                    if (const UiHitbox* hb = findHit(px, py, false)) {
+                        executeHit(*hb);
+                    }
+                }
+                mPadScrollPointerId = -1;
+                mPadIsScrolling = false;
+                mActiveSliderKind = 0;
+                mDirty = true;
+                return true;
+            } else if (!mWarpMenuOpen && !mPadMapOpen && liftedPid == mDrawerScrollPointerId) {
                 if (mActiveSliderKind != 0) {
                     if (!mSavePath.empty()) mSettings.save(mSavePath);
                 } else if (!mDrawerIsScrolling && action != AMOTION_EVENT_ACTION_CANCEL) {
@@ -1926,6 +2342,24 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     mWarpTouchStartX = px;
                     mWarpScrollStartOffset = mWarpScrollY;
                     mWarpIsScrolling = false;
+                } else if (mPadMapOpen) {
+                    mPadScrollPointerId = pid;
+                    mPadTouchStartY = py;
+                    mPadScrollStartOffset = mPadScrollY;
+                    mPadIsScrolling = false;
+                    mActiveSliderKind = 0;
+                    for (int i = (int)mSettingsHits.size() - 1; i >= 0; i--) {
+                        const UiHitbox& hb = mSettingsHits[i];
+                        if (!hb.fixed &&
+                            (hb.kind == HIT_SLIDER_PAD_L_DZ || hb.kind == HIT_SLIDER_PAD_R_DZ || hb.kind == HIT_SLIDER_PAD_TRIG) &&
+                            px >= hb.x0 && px <= hb.x1 && py >= hb.y0 && py <= hb.y1) {
+                            mActiveSliderKind = hb.kind;
+                            mActiveSliderX0 = hb.p0;
+                            mActiveSliderX1 = hb.p1;
+                            applySliderAtX(hb.kind, px, hb.p0, hb.p1);
+                            break;
+                        }
+                    }
                 } else {
                     mDrawerScrollPointerId = pid;
                     mDrawerTouchStartY = py;
@@ -2268,6 +2702,9 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimHaptics, mSettings.modAdvancedHaptics);
     updateSwAnim(mSwAnimFlightEverywhere, mSettings.modFlightEverywhere);
     updateSwAnim(mSwAnimFpsCounter, mSettings.showFpsCounter);
+    updateSwAnim(mSwAnimSwapSticks, mSettings.padSwapSticks);
+    updateSwAnim(mSwAnimInvertRightX, mSettings.padInvertRightX);
+    updateSwAnim(mSwAnimInvertRightY, mSettings.padInvertRightY);
 
     int numTabs = mPlusEdition ? 5 : 3;
     if (mSettingsTab < 0 || mSettingsTab >= numTabs) mSettingsTab = 0;
@@ -3523,6 +3960,122 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 float thumbY = deckTopY + (mWarpScrollY / mWarpMaxScroll) * (visibleDeckH - thumbH);
                 drawRoundRect(colX1 + 10.0f * uiScale, thumbY, colX1 + 15.0f * uiScale, thumbY + thumbH, 2.5f * uiScale, rgba(1, 1, 1, 0.55f * oa));
             }
+        } else if (mPadMapOpen) {
+            mPadScrollY = std::max(0.0f, std::min(mPadScrollY, mPadMaxScroll));
+            mPadScrollTarget = std::max(0.0f, std::min(mPadScrollTarget, mPadMaxScroll));
+            if (fabsf(mPadScrollY - mPadScrollTarget) > 0.5f) {
+                mPadScrollY += (mPadScrollTarget - mPadScrollY) * (1.0f - expf(-18.0f * dt));
+                mDirty = true;
+            } else {
+                mPadScrollY = mPadScrollTarget;
+            }
+
+            float curY = deckTopY + slideY + 4.0f * uiScale - mPadScrollY;
+            float baseContentY = curY;
+
+            auto beginPadGroup = [&](const char* title, const char* rightHint, float bodyH) -> float {
+                if (title && title[0]) {
+                    if (curY + 24.0f * uiScale >= deckTopY - 24.0f && curY <= deckBotY + 24.0f) {
+                        drawGroupHeader(curY, title);
+                        if (rightHint && rightHint[0]) {
+                            drawText(rightHint, colX1 - 14.0f * uiScale, curY + 16.0f * uiScale, 0.27f * uiScale, sc(rgba(0.76f, 0.90f, 1.0f, 0.85f)), 2);
+                        }
+                    }
+                    curY += 24.0f * uiScale;
+                }
+                float cardY = curY;
+                if (cardY + bodyH >= deckTopY - 24.0f && cardY <= deckBotY + 24.0f) {
+                    drawWiiCard9(colX0, cardY, colX1, cardY + bodyH, cRimBlue, cCardWhite, oa);
+                }
+                curY += bodyH + 16.0f * uiScale;
+                return cardY;
+            };
+
+            char lastHint[64];
+            if (mPadLastInputLabel[0]) snprintf(lastHint, sizeof(lastHint), "Last: %s", mPadLastInputLabel);
+            else snprintf(lastHint, sizeof(lastHint), "Tap a slot to remap");
+            float yBtn = beginPadGroup("Buttons & Actions", lastHint, kPadActionCount * rowH);
+            float slotW = 114.0f * uiScale;
+            float slotGap = 10.0f * uiScale;
+            float s1x1 = colX1 - padX, s1x0 = s1x1 - slotW;
+            float s0x1 = s1x0 - slotGap, s0x0 = s0x1 - slotW;
+            for (int a = 0; a < kPadActionCount; a++) {
+                float ry = yBtn + a * rowH;
+                if (ry + rowH < deckTopY - 20.0f || ry > deckBotY + 20.0f) continue;
+                if (a > 0) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(kPadActionLabels[a], colX0 + padX, midY + 6.0f * uiScale, 0.37f * uiScale, cInk, 0);
+                float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                for (int sl = 0; sl < kPadBindSlots; sl++) {
+                    float bx0 = (sl == 0) ? s0x0 : s1x0;
+                    float bx1 = (sl == 0) ? s0x1 : s1x1;
+                    bool listening = (mPadListenAction == a && mPadListenSlot == sl);
+                    int32_t code = mSettings.padBindings[a][sl];
+                    char bLbl[32];
+                    if (listening) snprintf(bLbl, sizeof(bLbl), "Press...");
+                    else padBindName(code, bLbl, sizeof(bLbl));
+                    bool isSet = (code != PAD_BIND_NONE);
+                    Color rim = listening ? cGoldRim : (isSet ? cRimBlue : rgba(0.68f, 0.78f, 0.88f, 0.85f));
+                    Color fill = listening ? cGoldFill : (isSet ? rgba(0.92f, 0.97f, 1.0f, 1.0f) : rgba(0.96f, 0.97f, 0.99f, 1.0f));
+                    Color tc = listening ? rgba(0.28f, 0.16f, 0.02f, 1.0f) : (isSet ? rgba(0.10f, 0.30f, 0.52f, 1.0f) : rgba(0.48f, 0.54f, 0.62f, 1.0f));
+                    drawPillLabelBtn(bx0, by0, bx1, by1, bLbl, listening, rim, fill, tc, 0.31f);
+                    pushDeckHit(bx0, by0 - 4.0f * uiScale, bx1, by1 + 4.0f * uiScale, HIT_PAD_BIND_SLOT, a, sl);
+                }
+            }
+
+            float yStk = beginPadGroup("Sticks & Triggers", nullptr, 7 * rowH);
+            auto drawPadSeg = [&](float ry, bool div, const char* label, float segW, const char** opts, int count, int activeIdx, int hitKind) {
+                if (ry + rowH < deckTopY - 20.0f || ry > deckBotY + 20.0f) return;
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.39f * uiScale, cInk, 0);
+                float sx1 = colX1 - padX, sx0 = sx1 - segW;
+                float sy0 = midY - 17.0f * uiScale, sy1 = midY + 17.0f * uiScale;
+                drawWiiSeg(sx0, sy0, sx1, sy1, opts, count, activeIdx, oa);
+                drawRowSegHits(sx0, sy0 - 4.0f * uiScale, sx1, sy1 + 4.0f * uiScale, count, hitKind);
+            };
+            auto drawPadSlider = [&](float ry, bool div, const char* label, const char* valTxt, float frac, int hitKind) {
+                if (ry + rowH < deckTopY - 20.0f || ry > deckBotY + 20.0f) return;
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.39f * uiScale, cInk, 0);
+                float tx1 = colX1 - padX - 74.0f * uiScale;
+                float tx0 = tx1 - 210.0f * uiScale;
+                drawWiiSlider(tx0, tx1, midY, frac, 0, oa);
+                drawText(valTxt, colX1 - padX, midY + 5.5f * uiScale, 0.34f * uiScale, sc(cBlue), 2);
+                pushDeckHit(tx0 - 14.0f * uiScale, ry + 4.0f * uiScale, tx1 + 14.0f * uiScale, ry + rowH - 4.0f * uiScale, hitKind, 0, 0, tx0, tx1);
+            };
+            auto drawPadToggle = [&](float ry, bool div, const char* label, float anim, int hitKind) {
+                if (ry + rowH < deckTopY - 20.0f || ry > deckBotY + 20.0f) return;
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.39f * uiScale, cInk, 0);
+                drawWiiSwitch(colX1 - padX - swW, midY - swH * 0.5f, swW, swH, anim, oa);
+                pushDeckHit(colX0 + 8.0f * uiScale, ry, colX1 - 8.0f * uiScale, ry + rowH, hitKind);
+            };
+            static const char* kSwapLbl[2] = { "Normal", "Swap L/R" };
+            drawPadSeg(yStk + 0 * rowH, false, "Stick Layout", 216.0f * uiScale, kSwapLbl, 2, mSettings.padSwapSticks ? 1 : 0, HIT_SEG_PAD_STICK_SWAP);
+            static const char* kRsMode[3] = { "Pointer", "Camera", "Off" };
+            drawPadSeg(yStk + 1 * rowH, true, "Right Stick", 264.0f * uiScale, kRsMode, 3, std::max(0, std::min(2, mSettings.padRightStickMode)), HIT_SEG_PAD_RS_MODE);
+            char dzL[16], dzR[16], trTxt[16];
+            snprintf(dzL, sizeof(dzL), "%d%%", (int)lroundf(mSettings.padLeftDeadzone * 100.0f));
+            snprintf(dzR, sizeof(dzR), "%d%%", (int)lroundf(mSettings.padRightDeadzone * 100.0f));
+            snprintf(trTxt, sizeof(trTxt), "%d%%", (int)lroundf(mSettings.padTriggerThreshold * 100.0f));
+            drawPadSlider(yStk + 2 * rowH, true, "Left Deadzone",     dzL,   (mSettings.padLeftDeadzone - 0.05f) / 0.40f, HIT_SLIDER_PAD_L_DZ);
+            drawPadSlider(yStk + 3 * rowH, true, "Right Deadzone",    dzR,   (mSettings.padRightDeadzone - 0.05f) / 0.40f, HIT_SLIDER_PAD_R_DZ);
+            drawPadSlider(yStk + 4 * rowH, true, "Trigger Threshold", trTxt, (mSettings.padTriggerThreshold - 0.10f) / 0.75f, HIT_SLIDER_PAD_TRIG);
+            drawPadToggle(yStk + 5 * rowH, true, "Invert Right Stick X", mSwAnimInvertRightX, HIT_TOGGLE_PAD_INV_RX);
+            drawPadToggle(yStk + 6 * rowH, true, "Invert Right Stick Y", mSwAnimInvertRightY, HIT_TOGGLE_PAD_INV_RY);
+
+            float totalPadH = (curY - baseContentY) + 10.0f * uiScale;
+            mPadMaxScroll = std::max(0.0f, totalPadH - visibleDeckH);
+            mPadScrollY = std::max(0.0f, std::min(mPadScrollY, mPadMaxScroll));
+            mPadScrollTarget = std::max(0.0f, std::min(mPadScrollTarget, mPadMaxScroll));
+            if (mPadMaxScroll > 1.0f) {
+                float thumbH = std::max(28.0f * uiScale, visibleDeckH * (visibleDeckH / totalPadH));
+                float thumbY = deckTopY + (mPadScrollY / mPadMaxScroll) * (visibleDeckH - thumbH);
+                drawRoundRect(colX1 + 10.0f * uiScale, thumbY, colX1 + 15.0f * uiScale, thumbY + thumbH, 2.5f * uiScale, rgba(1, 1, 1, 0.55f * oa));
+            }
         } else {
             mDrawerScrollY = std::max(0.0f, std::min(mDrawerScrollY, mSettingsMaxScroll));
             mDrawerScrollTarget = std::max(0.0f, std::min(mDrawerScrollTarget, mSettingsMaxScroll));
@@ -3665,14 +4218,19 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowDualAction(y + 6 * rowH, true, "Touch Layout", "Edit Layout", true, HIT_LAYOUT_EDIT, "Reset", HIT_LAYOUT_RESET);
 
                     float y2 = beginGroup("Pointer & Motion", 4 * rowH);
-                    static const char* kRs[2] = { "Pointer", "Camera" };
-                    drawRowSeg(y2 + 0 * rowH, false, "Right Stick", 200.0f * uiScale, kRs, 2, mSettings.rightStickPointer ? 0 : 1, HIT_SEG_RIGHT_STICK_MODE);
+                    static const char* kRs[3] = { "Pointer", "Camera", "Off" };
+                    drawRowSeg(y2 + 0 * rowH, false, "Right Stick", 264.0f * uiScale, kRs, 3, std::max(0, std::min(2, mSettings.padRightStickMode)), HIT_SEG_RIGHT_STICK_MODE);
                     char sVal[16];
                     snprintf(sVal, sizeof(sVal), "%.2fx", mSettings.rightStickSensitivity);
                     drawRowSlider(y2 + 1 * rowH, true, "Pointer Speed", sVal, (mSettings.rightStickSensitivity - 0.50f) / 2.50f, 0, HIT_SLIDER_SENSITIVITY);
                     static const char* kTilt[2] = { "Gyro", "Stick" };
                     drawRowSeg(y2 + 2 * rowH, true, "Tilt Galaxies", 180.0f * uiScale, kTilt, 2, mSettings.gyroTilt ? 0 : 1, HIT_SEG_TILT_MODE);
                     drawRowToggle(y2 + 3 * rowH, true, "Haptics", "Vibration on buttons and UI taps", mSwAnimHaptics, HIT_TOGGLE_HAPTICS);
+
+                    float y3 = beginGroup("Physical Controller", 2 * rowH);
+                    drawRowAction(y3 + 0 * rowH, false, "Controller Mapping", "Buttons, sticks, deadzones & triggers", "Configure", true, HIT_OPEN_PAD_MAP, 0, 128.0f);
+                    static const char* kPadSwap[2] = { "Normal", "Swap L/R" };
+                    drawRowSeg(y3 + 1 * rowH, true, "Stick Layout", 216.0f * uiScale, kPadSwap, 2, mSettings.padSwapSticks ? 1 : 0, HIT_SEG_PAD_STICK_SWAP);
                 } else if (mSettingsTab == 1) {
                     // ---------- Display ----------
                     float y = beginGroup("Screen & Quality", 4 * rowH);
@@ -4007,15 +4565,16 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         // Top-left REAL BackButton.arc button
         float backW = 136.0f * uiScale, backH = 40.0f * uiScale;
         float backX0 = 24.0f * uiScale, backY0 = (topBarH - backH) * 0.5f;
-        const char* backLabel = mWarpMenuOpen ? "Mods" : (mInstallerMode != 0 ? "Settings" : "Back");
-        int backKind = mWarpMenuOpen ? HIT_WARP_BACK : (mInstallerMode != 0 ? HIT_INST_BACK : HIT_CLOSE);
+        const char* backLabel = mPadMapOpen ? "Controls" : (mWarpMenuOpen ? "Mods" : (mInstallerMode != 0 ? "Settings" : "Back"));
+        int backKind = mPadMapOpen ? HIT_PAD_BACK : (mWarpMenuOpen ? HIT_WARP_BACK : (mInstallerMode != 0 ? HIT_INST_BACK : HIT_CLOSE));
         drawWiiBackBtn(backX0, backY0, backX0 + backW, backY0 + backH, backLabel, oa, false);
         pushFixedHit(backX0 - 6.0f * uiScale, backY0 - 6.0f * uiScale, backX0 + backW + 6.0f * uiScale, backY0 + backH + 6.0f * uiScale, backKind);
 
         // Centered clean page title (MessageFont26.brfnt, crisp white + soft shadow)
-        const char* pageTitle = mWarpMenuOpen ? "Galaxy Warp"
+        const char* pageTitle = mPadMapOpen ? "Controller"
+                              : (mWarpMenuOpen ? "Galaxy Warp"
                               : (mInstallerMode == 1 ? "Game Setup"
-                              : (mInstallerMode == 2 ? "Mod Studio" : "Settings"));
+                              : (mInstallerMode == 2 ? "Mod Studio" : "Settings")));
         drawText(pageTitle, w * 0.5f, topBarH * 0.5f + 10.0f * uiScale + 2.0f * uiScale, 0.62f * uiScale, rgba(0, 0, 0, 0.42f * oa), 1);
         drawText(pageTitle, w * 0.5f, topBarH * 0.5f + 10.0f * uiScale, 0.62f * uiScale, rgba(1, 1, 1, oa), 1);
 
@@ -4030,7 +4589,38 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         // Centered Horizontal Capsule Tab Strip
         float ty0 = topBarH + 12.0f * uiScale;
         float th = 34.0f * uiScale;
-        if (mWarpMenuOpen) {
+        if (mPadMapOpen) {
+            if (mPadListenAction >= 0) {
+                char msg[96];
+                snprintf(msg, sizeof(msg), "Press button or axis for \"%s\" (%s)",
+                         padActionName(mPadListenAction), mPadListenSlot == 0 ? "Primary" : "Alt");
+                float pillW = 92.0f * uiScale;
+                float cx1 = colX1;
+                float cx0 = cx1 - pillW;
+                float clx1 = cx0 - 8.0f * uiScale;
+                float clx0 = clx1 - pillW;
+                drawRoundRect(colX0, ty0, clx0 - 12.0f * uiScale, ty0 + th, th * 0.5f, rgba(0.96f, 0.77f, 0.08f, 0.24f * oa));
+                drawText(msg, (colX0 + clx0 - 12.0f * uiScale) * 0.5f, ty0 + th * 0.5f + 5.5f * uiScale, 0.31f * uiScale, rgba(1.0f, 0.94f, 0.65f, oa), 1);
+                drawPillLabelBtn(clx0, ty0, clx1, ty0 + th, "Clear", false, cDangerRim, cDangerFill, rgba(0.68f, 0.14f, 0.16f, 1.0f), 0.32f);
+                drawPillLabelBtn(cx0, ty0, cx1, ty0 + th, "Cancel", false, cRimBlue, rgba(1, 1, 1, 0.96f), rgba(0.24f, 0.28f, 0.34f, 1.0f), 0.32f);
+                pushFixedHit(clx0, ty0 - 4.0f * uiScale, clx1, ty0 + th + 4.0f * uiScale, HIT_PAD_CLEAR_BIND);
+                pushFixedHit(cx0, ty0 - 4.0f * uiScale, cx1, ty0 + th + 4.0f * uiScale, HIT_PAD_CANCEL_BIND);
+            } else {
+                const char* pLbl[4] = { "Standard", "Nintendo", "Triggers", "Reset All" };
+                float pillW = 128.0f * uiScale, tGap = 10.0f * uiScale;
+                float tx = (w - (pillW * 4.0f + tGap * 3.0f)) * 0.5f;
+                for (int p = 0; p < 4; p++) {
+                    float px0 = tx + p * (pillW + tGap);
+                    bool isReset = (p == 3);
+                    drawPillLabelBtn(px0, ty0, px0 + pillW, ty0 + th, pLbl[p], false,
+                                     isReset ? cDangerRim : cRimBlue,
+                                     isReset ? cDangerFill : rgba(1, 1, 1, 0.96f),
+                                     isReset ? rgba(0.68f, 0.14f, 0.16f, 1.0f) : rgba(0.24f, 0.28f, 0.34f, 1.0f), 0.34f);
+                    pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale,
+                                 isReset ? HIT_PAD_RESET : HIT_PAD_PRESET, isReset ? 0 : p);
+                }
+            }
+        } else if (mWarpMenuOpen) {
             float tGap = 6.0f * uiScale;
             float maxBarW = std::min(w - 36.0f * uiScale, 820.0f * uiScale);
             float pillW = (maxBarW - 7.0f * tGap) / 8.0f;
