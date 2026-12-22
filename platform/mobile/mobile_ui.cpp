@@ -3859,10 +3859,18 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 hudW = boxW;
             }
         }
-        float tapX = hudX + sbNormX * hudW;
-        float tapY = hudY + sbNormY * hudH;
-        float iconR = 34.0f * (hudH / 456.0f);
-        iconR = std::max(28.0f * uiScale, std::min(60.0f * uiScale, iconR));
+        float rawX = hudX + sbNormX * hudW;
+        float rawY = hudY + sbNormY * hudH;
+        float iconR = 32.0f * (hudH / 456.0f);
+        iconR = std::max(30.0f * uiScale, std::min(58.0f * uiScale, iconR));
+        float maxLift = iconR * 0.24f;
+        // Center the full hand + ripples comfortably inside the frame (AButtonPosition sits at ~91% down,
+        // which would clip the hand body off the bottom edge if aligned by the fingertip).
+        float tapX = std::max(hudX + iconR * 1.15f, std::min(hudX + hudW - iconR * 1.15f, rawX));
+        float desiredCenterY = rawY - hudH * 0.10f;
+        float maxCenterY = hudY + hudH - iconR * 0.88f - maxLift;
+        float handCenterY = std::max(hudY + iconR * 1.25f, std::min(maxCenterY, desiredCenterY));
+        float tapY = handCenterY - iconR * 0.55f;
 
         // 1.4s repeating tap cycle: float -> tap down -> impact ripple -> lift
         float phase = (float)((now / 1000000LL) % 1400LL) / 1400.0f;
@@ -3903,7 +3911,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         // Align the SDF fingertip (-0.17, -0.768) cleanly to (tapX, tapY) when pressed!
         float handScale = 1.0f - 0.09f * press;
         float r = iconR * handScale;
-        float liftY = (1.0f - press) * (iconR * 0.28f);
+        float liftY = (1.0f - press) * maxLift;
         float handCx = tapX + 0.17f * r;
         float handCy = tapY + 0.768f * r + liftY;
         float shOfs = iconR * 0.08f + liftY * 0.22f;
