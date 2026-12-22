@@ -27,8 +27,7 @@ enum TexId {
 };
 
 enum FontId {
-    FONT_MSG = 0,          // messagefont26.brfnt (I4, body/labels/descriptions)
-    FONT_MENU,             // menufont64.brfnt (IA4, crisp headings/buttons)
+    FONT_MSG = 0,          // messagefont26.brfnt (I4, single uniform SMG UI font)
     FONT_NUM,              // numberfont.brfnt (RGB5A3, glossy outlined counters)
     FONT_COUNT
 };

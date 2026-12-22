@@ -967,14 +967,14 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             mDirty = true;
         };
 
-        // 1. Title Screen: Settings button (top-right) + tap anywhere else to start!
+        // 1. Title Screen: clean 4-layer Wii Settings pill (top-right) + tap anywhere else to start!
         if (hud.onTitleScreen) {
             resetLiveTouchState();
-            float btnW = 166.0f * uiScale;
-            float btnH = 48.0f * uiScale;
+            float btnW = 148.0f * uiScale;
+            float btnH = 44.0f * uiScale;
             float bx1 = w - 24.0f * uiScale;
             float bx0 = bx1 - btnW;
-            float by0 = 22.0f * uiScale;
+            float by0 = 20.0f * uiScale;
             float by1 = by0 + btnH;
 
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
@@ -996,26 +996,33 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             return true;
         }
 
-        // 2. Real Pause Menu: Settings (+ Galaxy Warp in Plus) at bottom + direct tap on SMG PauseMenu buttons!
+        // 2. Real Pause Menu: matching 3rd-row Settings (+ Warp in Plus) at exact canvas Y = -89
+        //    plus direct mobile tap on SMG's real Back to Game / Return to Observatory buttons!
         if (hud.pauseMenuSelecting) {
             resetLiveTouchState();
-            float pH = 48.0f * uiScale;
-            float pY0 = h - pH - 20.0f * uiScale;
-            float pY1 = pY0 + pH;
+            float effVpW = (vpW > 0) ? (float)vpW : w;
+            float effVpH = (vpH > 0) ? (float)vpH : h;
+            float pxPerUnit = effVpH / 456.0f;
+            float pCx = (float)vpX + effVpW * 0.5f;
+            float pCy = (float)vpY + effVpH * 0.5f;
+            float rowW = 267.5f * pxPerUnit;
+            float rowH = 56.3f * pxPerUnit;
+            float pY0 = pCy + 89.0f * pxPerUnit - rowH * 0.5f;
+            float pY1 = pY0 + rowH;
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-                if (py >= pY0 - 8.0f * uiScale && py <= pY1 + 8.0f * uiScale) {
+                if (py >= pY0 - 6.0f * pxPerUnit && py <= pY1 + 6.0f * pxPerUnit) {
                     if (mPlusEdition) {
-                        float btnW = 174.0f * uiScale;
-                        float gap = 16.0f * uiScale;
-                        float x0 = w * 0.5f - btnW - gap * 0.5f;
-                        float wx0 = w * 0.5f + gap * 0.5f;
-                        if (px >= x0 && px <= x0 + btnW) {
+                        float gap = 14.0f * pxPerUnit;
+                        float halfW = (rowW - gap) * 0.5f;
+                        float x0 = pCx - rowW * 0.5f;
+                        float wx0 = x0 + halfW + gap;
+                        if (px >= x0 - 4.0f && px <= x0 + halfW + 4.0f) {
                             mBtnCfgPressed = true;
                             openSettings();
                             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                             return true;
                         }
-                        if (px >= wx0 && px <= wx0 + btnW) {
+                        if (px >= wx0 - 4.0f && px <= wx0 + halfW + 4.0f) {
                             mBtnWarpPressed = true;
                             openSettings();
                             mWarpMenuOpen = true;
@@ -1023,9 +1030,8 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                             return true;
                         }
                     } else {
-                        float btnW = 192.0f * uiScale;
-                        float x0 = (w - btnW) * 0.5f;
-                        if (px >= x0 && px <= x0 + btnW) {
+                        float x0 = pCx - rowW * 0.5f;
+                        if (px >= x0 - 4.0f && px <= x0 + rowW + 4.0f) {
                             mBtnCfgPressed = true;
                             openSettings();
                             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
@@ -1080,14 +1086,18 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
 
         // 3. All other SMG interactive UI menus (File Select, Scenario Select, Yes/No, Galaxy Map, Picture Book, etc.):
         // Hide virtual controls and tap directly on buttons like a native mobile game!
+        // Only show our fallback BackButton.arc replica on PictureBook (mode 9); every other menu
+        // already renders Nintendo's real native BackButton.arc.
         if (hud.inMenuMode) {
             resetLiveTouchState();
-            float backW = 132.0f * uiScale;
-            float backH = 46.0f * uiScale;
-            float backX0 = 20.0f * uiScale;
+            bool needFallbackBack = (hud.pointerMode == 9);
+            float backW = 136.0f * uiScale;
+            float backH = 44.0f * uiScale;
+            float backX0 = 24.0f * uiScale;
             float backY0 = h - backH - 20.0f * uiScale;
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-                if (px >= backX0 - 6.0f * uiScale && px <= backX0 + backW + 6.0f * uiScale &&
+                if (needFallbackBack &&
+                    px >= backX0 - 6.0f * uiScale && px <= backX0 + backW + 6.0f * uiScale &&
                     py >= backY0 - 6.0f * uiScale && py <= backY0 + backH + 6.0f * uiScale) {
                     mBtnBackPressed = true;
                     scheduleMenuPulse(0x0400u, 0, 110000000LL); // WPAD_BUTTON_B (Back / Cancel)
@@ -2226,9 +2236,15 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     return true;
 }
 
-void UIOverlay::render(int screenW, int screenH) {
+void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int vpH) {
     mSettingsHits.clear();
     if (!init()) return;
+    if (vpW <= 0 || vpH <= 0) {
+        vpX = 0;
+        vpY = 0;
+        vpW = screenW;
+        vpH = screenH;
+    }
 
     // Ensure OpenGL viewport always matches physical display window for UI overlay
     glViewport(0, 0, screenW, screenH);
@@ -2611,14 +2627,12 @@ void UIOverlay::render(int screenW, int screenH) {
     };
 
     const ui_font::Face& face = ui_font::kFaces[0];
+    // Single uniform SMG font (MessageFont26.brfnt) across all labels/tabs/buttons/titles
+    // matching Nintendo's real PauseMenu / BackButton / SysInfoWindow / FileSelect .brlyt files.
     auto measureUiText = [&](const char* text, float sizeScale) -> float {
         if (!text || !*text) return 0.0f;
-        if (hasSmgAssets) {
-            bool big = (sizeScale >= 0.41f * uiScale);
-            smg_ui::FontId fid = (big && smg.hasFont(smg_ui::FONT_MENU)) ? smg_ui::FONT_MENU : smg_ui::FONT_MSG;
-            if (smg.hasFont(fid)) {
-                return smg.font(fid).measureText(text, sizeScale * 44.0f);
-            }
+        if (hasSmgAssets && smg.hasFont(smg_ui::FONT_MSG)) {
+            return smg.font(smg_ui::FONT_MSG).measureText(text, sizeScale * 44.0f);
         }
         float strW = 0.0f;
         for (const char* p = text; *p; p++) {
@@ -2632,39 +2646,32 @@ void UIOverlay::render(int screenW, int screenH) {
 
     auto drawText = [&](const char* text, float x, float baseline, float sizeScale, const Color& c, int align = 0) {
         if (!text || !*text) return;
-        if (hasSmgAssets) {
-            bool big = (sizeScale >= 0.41f * uiScale);
-            smg_ui::FontId fid = (big && smg.hasFont(smg_ui::FONT_MENU)) ? smg_ui::FONT_MENU : smg_ui::FONT_MSG;
-            if (smg.hasFont(fid)) {
-                const auto& f = smg.font(fid);
-                float pxH = sizeScale * 44.0f;
-                float s = (f.lineHeight > 0.0f) ? (pxH / f.lineHeight) : 1.0f;
-                float strW = f.measureText(text, pxH);
-                float curX = x;
-                if (align == 1) curX -= strW * 0.5f;
-                else if (align == 2) curX -= strW;
-                // MessageFont26 is I4 (mode 12 alpha-tint); MenuFont64 is IA4 (mode 11 dual-tint GX TEV)
-                float mode = (f.gxFmt == 0 || f.gxFmt == 1) ? 12.0f : (f.isIntensity ? 11.0f : 10.0f);
-                Color tb = (mode == 11.0f) ? rgba(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, c.a) : rgba(0.0f, 0.0f, 0.0f, 1.0f);
-                const char* p = text;
-                while (uint32_t cp = smg_ui::parser::nextUtf8(p)) {
-                    smg_ui::GlyphInfo g;
-                    if (!f.lookupGlyph(cp, g)) {
-                        curX += f.defaultGlyph.advance * s;
-                        continue;
-                    }
-                    if (g.sheet < f.sheetTex.size() && f.sheetTex[g.sheet] != 0 && cp != ' ') {
-                        float gx = curX + g.left * s;
-                        float gy = baseline - f.baselinePos * s;
-                        float gw = f.cellWidth * s;
-                        float gh = f.cellHeight * s;
-                        drawSmgTexQuad(f.sheetTex[g.sheet], gx, gy, gx + gw, gy + gh,
-                                       g.u0, g.v0, g.u1, g.v1, c, mode, tb);
-                    }
-                    curX += g.advance * s;
+        if (hasSmgAssets && smg.hasFont(smg_ui::FONT_MSG)) {
+            const auto& f = smg.font(smg_ui::FONT_MSG);
+            float pxH = sizeScale * 44.0f;
+            float s = (f.lineHeight > 0.0f) ? (pxH / f.lineHeight) : 1.0f;
+            float strW = f.measureText(text, pxH);
+            float curX = x;
+            if (align == 1) curX -= strW * 0.5f;
+            else if (align == 2) curX -= strW;
+            const char* p = text;
+            while (uint32_t cp = smg_ui::parser::nextUtf8(p)) {
+                smg_ui::GlyphInfo g;
+                if (!f.lookupGlyph(cp, g)) {
+                    curX += f.defaultGlyph.advance * s;
+                    continue;
                 }
-                return;
+                if (g.sheet < f.sheetTex.size() && f.sheetTex[g.sheet] != 0 && cp != ' ') {
+                    float gx = curX + g.left * s;
+                    float gy = baseline - f.baselinePos * s;
+                    float gw = f.cellWidth * s;
+                    float gh = f.cellHeight * s;
+                    drawSmgTexQuad(f.sheetTex[g.sheet], gx, gy, gx + gw, gy + gh,
+                                   g.u0, g.v0, g.u1, g.v1, c, 12.0f, rgba(0.0f, 0.0f, 0.0f, 1.0f));
+                }
+                curX += g.advance * s;
             }
+            return;
         }
         float strW = measureUiText(text, sizeScale);
         float curX = x;
@@ -3028,69 +3035,246 @@ void UIOverlay::render(int screenW, int screenH) {
     }
 
     // -------------------------------------------------------------
-    // Real SMG Component Buttons:
-    //  - Title Screen: Settings button (top-right)
-    //  - Pause Menu: Settings (+ Galaxy Warp in Plus) at bottom
-    //  - Sub-Menus (File Select / Galaxy Map / Dialogs): Back arrow pill (bottom-left)
-    //  - Active Gameplay: NO floating Settings button anywhere!
+    // Exact 4-Layer Nintendo Wii Button & 9-Slice Window Primitives
+    // (Matches PauseMenu.arc/pausemenu.brlyt, BackButton.arc/backbutton.brlyt,
+    //  and SysInfoWindow.arc/mysysinfowindow.tpl pixel-for-pixel!)
     // -------------------------------------------------------------
-    auto drawRealSmgActionPill = [&](float x0, float y0, float x1, float y1, bool pressed, bool goldTheme,
-                                     smg_ui::TexId iconId, const char* label) {
-        float scPress = pressed ? 0.96f : 1.0f;
-        float cx = (x0 + x1) * 0.5f;
-        float cy = (y0 + y1) * 0.5f;
-        float hw = (x1 - x0) * 0.5f * scPress;
-        float hh = (y1 - y0) * 0.5f * scPress;
-        float ax0 = cx - hw, ay0 = cy - hh, ax1 = cx + hw, ay1 = cy + hh;
-        Color rim = goldTheme ? rgba(0.96f, 0.72f, 0.08f, 1.0f) : rgba(0.0f, 0.63f, 1.0f, 1.0f);
-        Color fill = goldTheme ? rgba(1.0f, 0.96f, 0.78f, 1.0f) : rgba(1.0f, 1.0f, 1.0f, 1.0f);
-        Color txtCol = goldTheme ? rgba(0.24f, 0.14f, 0.02f, 1.0f) : rgba(0.24f, 0.27f, 0.32f, 1.0f); // exact pausemenu.brlyt Txt1 charcoal!
-        if (!drawSmgCapsule(ax0, ay0, ax1, ay1, smg_ui::TEX_BTN_A, rim, fill, 1.0f, true)) {
-            float pr = hh;
-            drawRoundRect(ax0, ay0 + 2.5f * uiScale, ax1, ay1 + 2.5f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.30f));
-            drawRoundRect(ax0, ay0, ax1, ay1, pr, rim);
-            drawRoundRect(ax0 + 2.0f * uiScale, ay0 + 2.0f * uiScale, ax1 - 2.0f * uiScale, ay1 - 2.0f * uiScale, pr - 2.0f * uiScale, fill);
+    auto drawCap6Alpha = [&](float x0, float y0, float x1, float y1, smg_ui::TexId texId, const Color& col) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(texId)) return false;
+        const auto& ti = smg.tex(texId);
+        float bw = x1 - x0;
+        float bh = y1 - y0;
+        if (bw <= 1.0f || bh <= 1.0f) return false;
+        float capW = std::min(bh * 0.5f, bw * 0.5f);
+        float my = (y0 + y1) * 0.5f;
+        // Mode 12 = alpha-only silhouette tint (exact Wii Frame/Button/Shadow layer recipe!)
+        drawSmgTexQuad(ti.glTex, x0, y0, x0 + capW, my, 0.0f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0, 0, 0, 1));
+        if (x1 - capW > x0 + capW) {
+            drawSmgTexQuad(ti.glTex, x0 + capW, y0, x1 - capW, my, 0.96f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0, 0, 0, 1));
         }
-        float ix = ax0 + 24.0f * uiScale;
-        if (!drawSmgIcon(iconId, ix, cy, 24.0f * uiScale, 1.0f,
-                         goldTheme ? rgba(0.65f, 0.38f, 0.02f, 1.0f) : rgba(0.0f, 0.45f, 0.85f, 1.0f),
-                         goldTheme ? rgba(1.0f, 0.92f, 0.45f, 1.0f) : rgba(0.10f, 0.50f, 0.90f, 1.0f))) {
-            if (goldTheme) drawStar(ix, cy, 9.0f * uiScale, rgba(1.0f, 0.82f, 0.12f, 1.0f), 0.0f);
-            else if (iconId == smg_ui::TEX_ICON_BACK) drawChevron(ix, cy, 9.0f * uiScale, txtCol, 3.14159265f);
-            else drawCogwheel(ix, cy, 9.0f * uiScale, rgba(0.08f, 0.48f, 0.90f, 1.0f), cogRot);
+        drawSmgTexQuad(ti.glTex, x1 - capW, y0, x1, my, 1.0f, 0.0f, 0.0f, 1.0f, col, 12.0f, rgba(0, 0, 0, 1));
+        drawSmgTexQuad(ti.glTex, x0, my, x0 + capW, y1, 0.0f, 1.0f, 1.0f, 0.0f, col, 12.0f, rgba(0, 0, 0, 1));
+        if (x1 - capW > x0 + capW) {
+            drawSmgTexQuad(ti.glTex, x0 + capW, my, x1 - capW, y1, 0.96f, 1.0f, 1.0f, 0.0f, col, 12.0f, rgba(0, 0, 0, 1));
         }
-        drawText(label, cx + 10.0f * uiScale, cy + 6.0f * uiScale, 0.35f * uiScale, txtCol, 1);
+        drawSmgTexQuad(ti.glTex, x1 - capW, my, x1, y1, 1.0f, 1.0f, 0.0f, 0.0f, col, 12.0f, rgba(0, 0, 0, 1));
+        return true;
     };
 
-    if (mDrawerAnim < 0.95f && liveHud.onTitleScreen) {
-        float btnW = 166.0f * uiScale;
-        float btnH = 48.0f * uiScale;
+    auto drawWiiBtn4 = [&](float x0, float y0, float x1, float y1, float borderPx,
+                           const Color& rim, const Color& fill, float alpha,
+                           bool shadow = true, bool pressed = false) {
+        float scP = pressed ? 0.96f : 1.0f;
+        float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+        float hw = (x1 - x0) * 0.5f * scP, hh = (y1 - y0) * 0.5f * scP;
+        float ax0 = cx - hw, ay0 = cy - hh, ax1 = cx + hw, ay1 = cy + hh;
+        float bp = borderPx * scP;
+        Color cRim = {rim.r, rim.g, rim.b, rim.a * alpha};
+        Color cFill = {fill.r, fill.g, fill.b, fill.a * alpha};
+        if (hasSmgAssets && smg.hasTex(smg_ui::TEX_BTN_A)) {
+            if (shadow) {
+                float sy = 3.5f * uiScale;
+                drawCap6Alpha(ax0, ay0 + sy, ax1, ay1 + sy, smg_ui::TEX_BTN_A, rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha));
+            }
+            if (pressed) {
+                drawCap6Alpha(ax0 - bp - 2.0f, ay0 - bp - 2.0f, ax1 + bp + 2.0f, ay1 + bp + 2.0f, smg_ui::TEX_BTN_A, rgba(0.0f, 0.95f, 1.0f, 0.35f * alpha));
+            }
+            drawCap6Alpha(ax0 - bp, ay0 - bp, ax1 + bp, ay1 + bp, smg_ui::TEX_BTN_A, cRim);
+            drawCap6Alpha(ax0, ay0, ax1, ay1, smg_ui::TEX_BTN_A, cFill);
+        } else {
+            float r = hh;
+            if (shadow) drawRoundRect(ax0, ay0 + 3.0f * uiScale, ax1, ay1 + 3.0f * uiScale, r, rgba(0.0f, 0.0f, 0.0f, 0.28f * alpha));
+            drawRoundRect(ax0 - bp, ay0 - bp, ax1 + bp, ay1 + bp, r + bp, cRim);
+            drawRoundRect(ax0, ay0, ax1, ay1, r, cFill);
+        }
+    };
+
+    auto drawWin9Alpha = [&](float x0, float y0, float x1, float y1, float cs, const Color& col) -> bool {
+        if (!hasSmgAssets || !smg.hasTex(smg_ui::TEX_SYS_WINDOW)) return false;
+        const auto& ti = smg.tex(smg_ui::TEX_SYS_WINDOW);
+        float bw = x1 - x0, bh = y1 - y0;
+        if (bw <= 2.0f || bh <= 2.0f) return false;
+        float c = std::min(cs, std::min(bw * 0.5f, bh * 0.5f));
+        drawSmgTexQuad(ti.glTex, x0, y0, x0 + c, y0 + c, 0.0f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+        drawSmgTexQuad(ti.glTex, x1 - c, y0, x1, y0 + c, 1.0f, 0.0f, 0.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+        drawSmgTexQuad(ti.glTex, x0, y1 - c, x0 + c, y1, 0.0f, 1.0f, 1.0f, 0.0f, col, 12.0f, rgba(0,0,0,1));
+        drawSmgTexQuad(ti.glTex, x1 - c, y1 - c, x1, y1, 1.0f, 1.0f, 0.0f, 0.0f, col, 12.0f, rgba(0,0,0,1));
+        if (x1 - c > x0 + c) {
+            drawSmgTexQuad(ti.glTex, x0 + c, y0, x1 - c, y0 + c, 0.96f, 0.0f, 1.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+            drawSmgTexQuad(ti.glTex, x0 + c, y1 - c, x1 - c, y1, 0.96f, 1.0f, 1.0f, 0.0f, col, 12.0f, rgba(0,0,0,1));
+        }
+        if (y1 - c > y0 + c) {
+            drawSmgTexQuad(ti.glTex, x0, y0 + c, x0 + c, y1 - c, 0.0f, 0.96f, 1.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+            drawSmgTexQuad(ti.glTex, x1 - c, y0 + c, x1, y1 - c, 1.0f, 0.96f, 0.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+        }
+        if (x1 - c > x0 + c && y1 - c > y0 + c) {
+            drawSmgTexQuad(ti.glTex, x0 + c, y0 + c, x1 - c, y1 - c, 0.96f, 0.96f, 1.0f, 1.0f, col, 12.0f, rgba(0,0,0,1));
+        }
+        return true;
+    };
+
+    auto drawWiiCard9 = [&](float x0, float y0, float x1, float y1, const Color& rim, const Color& fill, float alpha) {
+        float cs = 16.0f * uiScale;
+        float bp = 2.0f * uiScale;
+        Color cRim = {rim.r, rim.g, rim.b, rim.a * alpha};
+        Color cFill = {fill.r, fill.g, fill.b, fill.a * alpha};
+        if (hasSmgAssets && smg.hasTex(smg_ui::TEX_SYS_WINDOW)) {
+            drawWin9Alpha(x0, y0 + 3.5f * uiScale, x1, y1 + 3.5f * uiScale, cs, rgba(0.0f, 0.0f, 0.0f, 0.22f * alpha));
+            drawWin9Alpha(x0 - bp, y0 - bp, x1 + bp, y1 + bp, cs + bp, cRim);
+            drawWin9Alpha(x0, y0, x1, y1, cs, cFill);
+        } else {
+            drawRoundRect(x0, y0 + 3.5f * uiScale, x1, y1 + 3.5f * uiScale, cs, rgba(0.0f, 0.0f, 0.0f, 0.22f * alpha));
+            drawRoundRect(x0 - bp, y0 - bp, x1 + bp, y1 + bp, cs + bp, cRim);
+            drawRoundRect(x0, y0, x1, y1, cs, cFill);
+        }
+    };
+
+    auto drawWiiBackBtn = [&](float x0, float y0, float x1, float y1, const char* label, float alpha, bool pressed = false) {
+        drawWiiBtn4(x0, y0, x1, y1, 2.8f * uiScale,
+                    rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                    alpha, true, pressed);
+        float bh = y1 - y0;
+        float cy = (y0 + y1) * 0.5f;
+        float ax = x0 + bh * 0.52f;
+        float ar = bh * 0.72f;
+        if (!drawSmgIcon(smg_ui::TEX_ICON_BACK, ax, cy, ar, alpha,
+                         rgba(0.0f, 0.39f, 1.0f, 1.0f), rgba(0.0f, 0.39f, 1.0f, 1.0f))) {
+            drawChevron(ax, cy, ar * 0.34f, rgba(0.0f, 0.39f, 1.0f, alpha), 3.14159265f);
+        }
+        float txtCx = (ax + bh * 0.34f + x1) * 0.5f - 2.0f * uiScale;
+        drawText(label, txtCx, cy + 6.5f * uiScale, 0.42f * uiScale, rgba(0.27f, 0.30f, 0.34f, alpha), 1);
+    };
+
+    auto drawWiiSwitch = [&](float x, float y, float swW, float swH, float anim, float alpha) {
+        float t = std::max(0.0f, std::min(1.0f, anim));
+        Color offRim = rgba(0.62f, 0.70f, 0.78f, 0.95f), onRim = rgba(0.0f, 0.52f, 0.88f, 1.0f);
+        Color offBg  = rgba(0.82f, 0.86f, 0.91f, 1.0f),  onBg  = rgba(0.0f, 0.61f, 0.96f, 1.0f);
+        Color rim = {offRim.r + (onRim.r - offRim.r) * t, offRim.g + (onRim.g - offRim.g) * t, offRim.b + (onRim.b - offRim.b) * t, 1.0f};
+        Color bg  = {offBg.r  + (onBg.r  - offBg.r)  * t, offBg.g  + (onBg.g  - offBg.g)  * t, offBg.b  + (onBg.b  - offBg.b)  * t, 1.0f};
+        drawWiiBtn4(x, y, x + swW, y + swH, 1.4f * uiScale, rim, bg, alpha, false, false);
+        float pad = 2.5f * uiScale;
+        float knobSz = swH - pad * 2.0f;
+        float kx0 = x + pad + (swW - pad * 2.0f - knobSz) * t;
+        drawCap6Alpha(kx0, y + pad, kx0 + knobSz, y + pad + knobSz, smg_ui::TEX_BTN_A, rgba(1.0f, 1.0f, 1.0f, alpha));
+        if (!hasSmgAssets) {
+            drawCircle(kx0 + knobSz * 0.5f, y + swH * 0.5f, knobSz * 0.5f, rgba(1.0f, 1.0f, 1.0f, alpha));
+        }
+    };
+
+    auto drawWiiSeg = [&](float x0, float y0, float x1, float y1, const char** labels, int count, int activeIdx, float alpha) {
+        drawWiiBtn4(x0, y0, x1, y1, 1.4f * uiScale,
+                    rgba(0.55f, 0.72f, 0.86f, 0.90f), rgba(0.87f, 0.92f, 0.97f, 1.0f),
+                    alpha, false, false);
+        float segW = (x1 - x0) / (float)count;
+        float cy = (y0 + y1) * 0.5f;
+        for (int i = 0; i < count; i++) {
+            float sx0 = x0 + i * segW;
+            float sx1 = sx0 + segW;
+            if (i == activeIdx) {
+                drawWiiBtn4(sx0 + 2.0f * uiScale, y0 + 2.0f * uiScale, sx1 - 2.0f * uiScale, y1 - 2.0f * uiScale,
+                            1.0f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.85f), rgba(0.0f, 0.59f, 0.96f, 1.0f),
+                            alpha, false, false);
+                drawText(labels[i], (sx0 + sx1) * 0.5f, cy + 5.5f * uiScale, 0.34f * uiScale, rgba(1.0f, 1.0f, 1.0f, alpha), 1);
+            } else {
+                drawText(labels[i], (sx0 + sx1) * 0.5f, cy + 5.5f * uiScale, 0.34f * uiScale, rgba(0.28f, 0.32f, 0.38f, alpha), 1);
+                if (i > 0 && (i - 1) != activeIdx) {
+                    drawRoundRect(sx0 - 0.5f, y0 + 8.0f * uiScale, sx0 + 0.5f, y1 - 8.0f * uiScale, 0.0f, rgba(0.45f, 0.60f, 0.75f, 0.35f * alpha));
+                }
+            }
+        }
+    };
+
+    auto drawWiiSlider = [&](float tx0, float tx1, float midY, float frac, int dots, float alpha) {
+        frac = std::max(0.0f, std::min(1.0f, frac));
+        float th = 6.0f * uiScale;
+        drawRoundRect(tx0, midY - th * 0.5f, tx1, midY + th * 0.5f, th * 0.5f, rgba(0.76f, 0.84f, 0.91f, alpha));
+        float kx = tx0 + (tx1 - tx0) * frac;
+        if (kx > tx0 + 1.0f) {
+            drawRoundRect(tx0, midY - th * 0.5f, kx, midY + th * 0.5f, th * 0.5f, rgba(0.0f, 0.59f, 0.96f, alpha));
+        }
+        if (dots > 1) {
+            for (int i = 0; i < dots; i++) {
+                float dx = tx0 + ((float)i / (float)(dots - 1)) * (tx1 - tx0);
+                drawCircle(dx, midY, 2.5f * uiScale, (dx <= kx) ? rgba(1, 1, 1, 0.9f * alpha) : rgba(0.48f, 0.62f, 0.75f, 0.7f * alpha));
+            }
+        }
+        drawCircle(kx, midY + 1.5f * uiScale, 11.0f * uiScale, rgba(0.0f, 0.0f, 0.0f, 0.18f * alpha));
+        drawCircle(kx, midY, 10.5f * uiScale, rgba(0.0f, 0.59f, 0.96f, alpha));
+        drawCircle(kx, midY, 8.2f * uiScale, rgba(1.0f, 1.0f, 1.0f, alpha));
+    };
+
+    // Smooth fade-in for Pause Menu & Title Screen overlay buttons (matches PauseMenu Appear!)
+    float tgtPause = (mDrawerAnim < 0.95f && liveHud.pauseMenuSelecting) ? 1.0f : 0.0f;
+    mPauseBtnAnim += (tgtPause - mPauseBtnAnim) * (1.0f - expf((tgtPause > mPauseBtnAnim ? -16.0f : -30.0f) * dt));
+    if (fabsf(mPauseBtnAnim - tgtPause) < 0.01f) mPauseBtnAnim = tgtPause;
+    else mDirty = true;
+
+    float tgtTitle = (mDrawerAnim < 0.95f && liveHud.onTitleScreen) ? 1.0f : 0.0f;
+    mTitleBtnAnim += (tgtTitle - mTitleBtnAnim) * (1.0f - expf((tgtTitle > mTitleBtnAnim ? -14.0f : -30.0f) * dt));
+    if (fabsf(mTitleBtnAnim - tgtTitle) < 0.01f) mTitleBtnAnim = tgtTitle;
+    else mDirty = true;
+
+    // 1. Title Screen: clean 4-layer Wii Settings button (top-right, no tacky icon!)
+    if (mTitleBtnAnim > 0.02f && mDrawerAnim < 0.95f) {
+        float btnW = 148.0f * uiScale;
+        float btnH = 44.0f * uiScale;
         float bx1 = w - 24.0f * uiScale;
         float bx0 = bx1 - btnW;
-        float by0 = 22.0f * uiScale;
-        drawRealSmgActionPill(bx0, by0, bx1, by0 + btnH, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
-    } else if (mDrawerAnim < 0.95f && liveHud.pauseMenuSelecting) {
-        float pH = 48.0f * uiScale;
-        float pY0 = h - pH - 20.0f * uiScale;
-        float pY1 = pY0 + pH;
+        float by0 = 20.0f * uiScale;
+        drawWiiBtn4(bx0, by0, bx1, by0 + btnH, 2.8f * uiScale,
+                    rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                    mTitleBtnAnim, true, mBtnCfgPressed);
+        drawText("Settings", (bx0 + bx1) * 0.5f, by0 + btnH * 0.5f + 6.5f * uiScale, 0.42f * uiScale,
+                 rgba(0.31f, 0.31f, 0.31f, mTitleBtnAnim), 1);
+    }
+    // 2. Real Pause Menu: exact 3rd-row Wii button(s) directly under NBackUp & NBackDown!
+    //    Canvas height = 456, centered at vpX+vpW*0.5, vpY+vpH*0.5; row center Y = -89.0.
+    //    Matches PauseMenu.cpp uniform 0.80x scale (267.5 x 56.3 logical units).
+    if (mPauseBtnAnim > 0.02f && mDrawerAnim < 0.95f) {
+        float pxPerUnit = (float)vpH / 456.0f;
+        float pCx = (float)vpX + (float)vpW * 0.5f;
+        float pCy = (float)vpY + (float)vpH * 0.5f;
+        float rowW = 267.5f * pxPerUnit;
+        float rowH = 56.3f * pxPerUnit;
+        float pY0 = pCy + 89.0f * pxPerUnit - rowH * 0.5f;
+        float pY1 = pY0 + rowH;
+        float bPx = 3.0f * pxPerUnit;
+        float tScale = (21.6f * pxPerUnit) / 44.0f;
+        Color txtSh = rgba(0.0f, 0.0f, 0.0f, 0.20f * mPauseBtnAnim);
+        Color txtCol = rgba(0.314f, 0.314f, 0.314f, mPauseBtnAnim); // exact pausemenu.brlyt (80,80,80)!
         if (mPlusEdition) {
-            float btnW = 174.0f * uiScale;
-            float gap = 16.0f * uiScale;
-            float x0 = w * 0.5f - btnW - gap * 0.5f;
-            float wx0 = w * 0.5f + gap * 0.5f;
-            drawRealSmgActionPill(x0, pY0, x0 + btnW, pY1, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
-            drawRealSmgActionPill(wx0, pY0, wx0 + btnW, pY1, mBtnWarpPressed, true, smg_ui::TEX_ICON_MAP, "Galaxy Warp");
+            float gap = 14.0f * pxPerUnit;
+            float halfW = (rowW - gap) * 0.5f;
+            float x0 = pCx - rowW * 0.5f;
+            float wx0 = x0 + halfW + gap;
+            drawWiiBtn4(x0, pY0, x0 + halfW, pY1, bPx,
+                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                        mPauseBtnAnim, true, mBtnCfgPressed);
+            drawText("Settings", x0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
+            drawText("Settings", x0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
+
+            drawWiiBtn4(wx0, pY0, wx0 + halfW, pY1, bPx,
+                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                        mPauseBtnAnim, true, mBtnWarpPressed);
+            drawText("Warp", wx0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
+            drawText("Warp", wx0 + halfW * 0.5f, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
         } else {
-            float btnW = 192.0f * uiScale;
-            float x0 = (w - btnW) * 0.5f;
-            drawRealSmgActionPill(x0, pY0, x0 + btnW, pY1, mBtnCfgPressed, false, smg_ui::TEX_ICON_GET_STAR, "Settings");
+            float x0 = pCx - rowW * 0.5f;
+            drawWiiBtn4(x0, pY0, x0 + rowW, pY1, bPx,
+                        rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                        mPauseBtnAnim, true, mBtnCfgPressed);
+            drawText("Settings", pCx, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit + 1.5f * pxPerUnit, tScale, txtSh, 1);
+            drawText("Settings", pCx, (pY0 + pY1) * 0.5f + 7.5f * pxPerUnit, tScale, txtCol, 1);
         }
-    } else if (mDrawerAnim < 0.95f && liveHud.inMenuMode) {
-        float backW = 132.0f * uiScale;
-        float backH = 46.0f * uiScale;
-        float backX0 = 20.0f * uiScale;
+    }
+    // 3. Fallback BackButton.arc replica ONLY on PictureBook (mode 9) — all other SMG menus
+    //    (FileSelect, ScenarioSelect, Dome, GalaxyMap, Manual2P) already show Nintendo's real BackButton.arc!
+    if (mDrawerAnim < 0.95f && liveHud.inMenuMode && !liveHud.pauseMenuSelecting && !liveHud.onTitleScreen && liveHud.pointerMode == 9) {
+        float backW = 136.0f * uiScale;
+        float backH = 44.0f * uiScale;
+        float backX0 = 24.0f * uiScale;
         float backY0 = h - backH - 20.0f * uiScale;
-        drawRealSmgActionPill(backX0, backY0, backX0 + backW, backY0 + backH, mBtnBackPressed, false, smg_ui::TEX_ICON_BACK, "Back");
+        drawWiiBackBtn(backX0, backY0, backX0 + backW, backY0 + backH, "Back", 1.0f, mBtnBackPressed);
     }
 
     // -------------------------------------------------------------
@@ -3168,57 +3352,54 @@ void UIOverlay::render(int screenW, int screenH) {
     }
 
     // -------------------------------------------------------------
-    // Authentic Super Mario Galaxy Wii UI Overlay (Floats over Live Game!)
+    // Redesigned Super Mario Galaxy Wii Settings Overlay
+    // (Single-column ice-white Wii cards, 4-layer pausemenu.brlyt buttons,
+    //  BackButton.arc header button, uniform MessageFont26.brfnt,
+    //  cerulean #006886 top & bottom Stagebase bands)
     // -------------------------------------------------------------
     if (mDrawerAnim > 0.02f) {
         float oa = std::max(0.0f, std::min(1.0f, mDrawerAnim));
-        float slideY = (1.0f - oa) * 20.0f * uiScale;
+        float slideY = (1.0f - oa) * 18.0f * uiScale;
         auto sc = [&](Color c) { c.a *= oa; return c; };
 
-        // 1. Live Game Frosted Veil (Matches SMG's real Pause Menu instead of opaque neon wallpaper)
-        if (liveHud.inGame) {
-            addGradRect(0.0f, 0.0f, w, h,
-                        rgba(0.015f, 0.022f, 0.048f, 0.52f * oa),
-                        rgba(0.010f, 0.016f, 0.040f, 0.68f * oa));
-            // Subtle top-right & bottom-left Wii pause glow vignette
-            drawCircle(w * 0.85f, h * 0.12f, h * 0.55f, rgba(0.28f, 0.62f, 1.0f, 0.06f * oa));
-        } else {
-            // Soft SMG File Select twilight backdrop when no game scene is running yet
-            addGradRect(0.0f, 0.0f, w, h,
-                        rgba(0.022f, 0.036f, 0.115f, 0.96f * oa),
-                        rgba(0.045f, 0.068f, 0.185f, 0.97f * oa));
-            drawCircle(w * 0.50f, h * 0.25f, h * 0.62f, rgba(0.20f, 0.45f, 0.92f, 0.10f * oa));
-        }
+        // Clean soft dimmed backdrop letting the live game breathe subtly behind
+        addGradRect(0.0f, 0.0f, w, h,
+                    rgba(0.04f, 0.11f, 0.19f, (liveHud.inGame ? 0.62f : 0.96f) * oa),
+                    rgba(0.07f, 0.17f, 0.28f, (liveHud.inGame ? 0.72f : 0.98f) * oa));
 
-        // Authentic Wii SMG Glass Plaque Geometry & Palette
-        float railX0 = 18.0f * uiScale;
-        float railW = 224.0f * uiScale;
-        float railX1 = railX0 + railW;
-        float railTopY = sideTopY;
-        float railBotY = h - 16.0f * uiScale;
+        // Exact Nintendo Wii Palette (from pausemenu.brlyt & sysinfowindow.brlyt)
+        const Color cBlue       = rgba(0.0f, 0.59f, 0.96f, 1.0f);   // Active Wii sky-blue
+        const Color cRimBlue    = rgba(0.0f, 0.627f, 1.0f, 0.92f);  // #00A0FF button/card rim
+        const Color cCardWhite  = rgba(0.973f, 0.988f, 1.0f, 0.97f);// #F8FCFF ice-white card
+        const Color cGoldRim    = rgba(0.96f, 0.77f, 0.08f, 0.95f); // Power Star gold accent
+        const Color cGoldFill   = rgba(1.0f, 0.95f, 0.74f, 1.0f);
+        const Color cDangerRim  = rgba(0.86f, 0.26f, 0.28f, 0.92f);
+        const Color cDangerFill = rgba(0.99f, 0.91f, 0.91f, 1.0f);
+        const Color cOkRim      = rgba(0.16f, 0.68f, 0.36f, 0.92f);
+        const Color cInk        = sc(rgba(0.227f, 0.259f, 0.306f, 1.0f)); // #3A424E charcoal
+        const Color cMuted      = sc(rgba(0.38f, 0.45f, 0.53f, 1.0f));    // slate subtitle
+        const Color cDivider    = sc(rgba(0.71f, 0.82f, 0.92f, 0.80f));   // soft ice hairline
+        const Color cStageBand  = rgba(0.0f, 0.408f, 0.525f, 0.95f * oa); // #006886 PicStagebase
+        const Color cStageLine  = rgba(0.43f, 0.82f, 1.0f, 0.70f * oa);
 
-        mDeckLeftX = railX1 + 14.0f * uiScale;
-        mDeckTopY = headerH + 14.0f * uiScale;
-        mDeckBottomY = h - 16.0f * uiScale;
-        float deckX0 = mDeckLeftX;
-        float deckX1 = w - 20.0f * uiScale;
-        float deckW = std::max(280.0f * uiScale, deckX1 - deckX0);
-        float colGap = 14.0f * uiScale;
-        bool twoCol = (deckW >= 620.0f * uiScale);
-        float colW = twoCol ? ((deckW - colGap) * 0.5f) : deckW;
-        float visibleDeckH = std::max(1.0f, mDeckBottomY - mDeckTopY);
+        float topBarH = 60.0f * uiScale;
+        float botBarH = 48.0f * uiScale;
+        float tabStripH = 52.0f * uiScale;
+        float deckTopY = topBarH + tabStripH + 8.0f * uiScale;
+        float deckBotY = h - botBarH - 10.0f * uiScale;
+        float visibleDeckH = std::max(1.0f, deckBotY - deckTopY);
 
-        // Exact PauseMenu.arc (pausemenu.brlyt) Cerulean Teal Stagebase palette!
-        Color cCardBg = sc(rgba(0.025f, 0.165f, 0.245f, 0.88f));
-        Color cCardBgAlt = sc(rgba(0.040f, 0.215f, 0.310f, 0.92f));
-        Color cCardBorder = sc(rgba(0.45f, 0.84f, 1.00f, 0.92f));
-        Color cCardBorderGold = sc(rgba(1.00f, 0.87f, 0.34f, 0.96f));
-        Color cDivider = sc(rgba(1.00f, 1.00f, 1.00f, 0.16f));
-        Color cHeader = sc(rgba(0.55f, 0.90f, 1.00f, 1.0f));
-        Color cGold = sc(rgba(1.00f, 0.87f, 0.28f, 1.0f));
-        Color cTextPrimary = sc(rgba(0.99f, 0.99f, 1.00f, 1.0f));
-        Color cTextSecondary = sc(rgba(0.84f, 0.91f, 0.97f, 0.92f));
-        float swW = 50.0f * uiScale, swH = 28.0f * uiScale;
+        float colW = std::min(w - 48.0f * uiScale, 740.0f * uiScale);
+        float colX0 = (w - colW) * 0.5f;
+        float colX1 = colX0 + colW;
+        float padX = 24.0f * uiScale;
+        float rowH = 54.0f * uiScale;
+        float swW = 54.0f * uiScale, swH = 28.0f * uiScale;
+
+        // Allow scrolling from anywhere vertically across the card zone
+        mDeckLeftX = 0.0f;
+        mDeckTopY = deckTopY;
+        mDeckBottomY = deckBotY;
 
         auto pushFixedHit = [&](float x0, float y0, float x1, float y1, int kind, int arg0 = 0, int arg1 = 0, float p0 = 0.0f, float p1 = 0.0f) {
             if (x1 <= x0 || y1 <= y0) return;
@@ -3231,53 +3412,45 @@ void UIOverlay::render(int screenW, int screenH) {
             mSettingsHits.push_back({x0, cy0, x1, cy1, kind, arg0, arg1, p0, p1, false});
         };
 
-        auto drawSectionTitle = [&](float x0, float y, const char* title, const Color& accent, bool starGlyph = true) {
-            smg_ui::TexId icon = starGlyph ? smg_ui::TEX_ICON_GET_STAR : smg_ui::TEX_ICON_HAND_STAR;
-            if (!drawSmgIcon(icon, x0 + 18.0f * uiScale, y + 18.0f * uiScale, 16.0f * uiScale, oa,
-                             rgba(0.10f, 0.55f, 0.95f, 1.0f), accent)) {
-                if (starGlyph) drawStar(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.8f * uiScale, accent, sinf(animPhase * 1.4f) * 0.14f);
-                else drawSparkle(x0 + 17.0f * uiScale, y + 18.0f * uiScale, 6.2f * uiScale, accent, animPhase * 0.6f);
-            }
-            drawText(title, x0 + 31.0f * uiScale, y + 23.0f * uiScale, 0.31f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.50f)), 0);
-            drawText(title, x0 + 30.0f * uiScale, y + 22.0f * uiScale, 0.31f * uiScale, accent, 0);
+        auto drawPillLabelBtn = [&](float x0, float y0, float x1, float y1, const char* label, bool active,
+                                    const Color& rim, const Color& fill, const Color& txtCol, float txtScale = 0.34f) {
+            drawWiiBtn4(x0, y0, x1, y1, active ? 1.8f * uiScale : 1.6f * uiScale, rim, fill, oa, true, false);
+            Color tc = txtCol;
+            tc.a *= oa;
+            drawText(label, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f + 5.5f * uiScale, txtScale * uiScale, tc, 1);
         };
 
-        auto drawGlossyBtn = [&](float x0, float y0, float x1, float y1, float r, const Color& rim, const Color& fill, const char* label, const Color& txtCol, float txtScale = 0.33f) {
-            // Real PauseMenu.arc/mybuttonatypeside.tpl 6-quad mirrored Nintendo capsule!
-            if (!drawSmgCapsule(x0, y0, x1, y1, smg_ui::TEX_BTN_A, sc(rim), sc(fill), oa, true)) {
-                float hBtn = y1 - y0;
-                float pr = std::min(r * 1.15f, hBtn * 0.5f);
-                drawRoundRect(x0, y0 + 2.2f * uiScale, x1, y1 + 2.2f * uiScale, pr, rgba(0.0f, 0.0f, 0.0f, 0.30f * oa));
-                drawRoundRect(x0, y0, x1, y1, pr, sc(rim));
-                float inset = 1.6f * uiScale;
-                drawRoundRect(x0 + inset, y0 + inset, x1 - inset, y1 - inset, std::max(1.0f, pr - inset), sc(fill));
+        auto drawRowDivider = [&](float x0, float x1, float y) {
+            drawRoundRect(x0 + 20.0f * uiScale, y, x1 - 20.0f * uiScale, y + 1.5f * uiScale, 0.0f, cDivider);
+        };
+
+        auto drawRowSegHits = [&](float sx0, float sy0, float sx1, float sy1, int count, int kind, const int* mapIdx = nullptr) {
+            float segW = (sx1 - sx0) / (float)count;
+            for (int i = 0; i < count; i++) {
+                int arg = mapIdx ? mapIdx[i] : i;
+                pushDeckHit(sx0 + i * segW, sy0, sx0 + (i + 1) * segW, sy1, kind, arg);
             }
-            float lum = txtCol.r * 0.299f + txtCol.g * 0.587f + txtCol.b * 0.114f;
-            if (lum > 0.55f) {
-                drawText(label, (x0 + x1) * 0.5f + 0.9f * uiScale, (y0 + y1) * 0.5f + 6.1f * uiScale, txtScale * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.42f)), 1);
-            }
-            drawText(label, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f + 5.0f * uiScale, txtScale * uiScale, sc(txtCol), 1);
+        };
+
+        auto drawGroupHeader = [&](float y, const char* title) {
+            drawText(title, colX0 + 14.0f * uiScale, y + 16.0f * uiScale, 0.31f * uiScale, sc(rgba(0.68f, 0.88f, 1.0f, 0.95f)), 0);
         };
 
         // ---------------------------------------------------------
-        // A. Scrollable Right Observatory Content Deck (Rendered BEFORE Fixed Chrome)
+        // A. Scrollable Single-Column Content Area (drawn BEHIND top/bottom chrome)
         // ---------------------------------------------------------
         if (mWarpMenuOpen) {
-            int matchingIndices[64];
+            int matchingIdx[64];
             int matchingCount = 0;
             for (int i = 0; i < kNumGalaxies && matchingCount < 64; i++) {
                 if (mWarpCategoryIndex == 0 || kGalaxies[i].category == mWarpCategoryIndex) {
-                    matchingIndices[matchingCount++] = i;
+                    matchingIdx[matchingCount++] = i;
                 }
             }
-            int warpCols = (deckW >= 600.0f * uiScale) ? 2 : 1;
-            float cardH = 78.0f * uiScale;
-            float rowGap = 10.0f * uiScale;
-            float rowStep = cardH + rowGap;
-            int rows = (matchingCount + warpCols - 1) / warpCols;
-            float totalWarpH = rows * rowStep + 8.0f * uiScale;
-            mWarpMaxScroll = std::max(0.0f, totalWarpH - visibleDeckH);
-
+            float wRowH = 62.0f * uiScale;
+            float cardPad = 8.0f * uiScale;
+            float totalH = cardPad * 2.0f + matchingCount * wRowH + 16.0f * uiScale;
+            mWarpMaxScroll = std::max(0.0f, totalH - visibleDeckH);
             if (fabsf(mWarpScrollY - mWarpScrollTarget) > 0.5f) {
                 mWarpScrollY += (mWarpScrollTarget - mWarpScrollY) * (1.0f - expf(-18.0f * dt));
                 mDirty = true;
@@ -3287,63 +3460,58 @@ void UIOverlay::render(int screenW, int screenH) {
             mWarpScrollY = std::max(0.0f, std::min(mWarpScrollY, mWarpMaxScroll));
             mWarpScrollTarget = std::max(0.0f, std::min(mWarpScrollTarget, mWarpMaxScroll));
 
-            float wCardW = (warpCols == 2) ? ((deckW - colGap - 10.0f * uiScale) * 0.5f) : (deckW - 10.0f * uiScale);
+            float cardY0 = deckTopY + slideY + 6.0f * uiScale - mWarpScrollY;
+            float cardH = cardPad * 2.0f + matchingCount * wRowH;
+            drawWiiCard9(colX0, cardY0, colX1, cardY0 + cardH, cRimBlue, cCardWhite, oa);
+
             for (int m = 0; m < matchingCount; m++) {
-                int i = matchingIndices[m];
-                int row = m / warpCols;
-                int col = m % warpCols;
-                float cardX0 = deckX0 + col * (wCardW + colGap);
-                float cardX1 = cardX0 + wCardW;
-                float cardY = mDeckTopY + slideY + row * rowStep - mWarpScrollY;
+                int gi = matchingIdx[m];
+                float ry = cardY0 + cardPad + m * wRowH;
+                if (ry + wRowH < deckTopY - 24.0f || ry > deckBotY + 24.0f) continue;
+                if (m > 0) drawRowDivider(colX0, colX1, ry);
+                bool isSel = (mWarpSelectedGalaxy == gi);
+                if (isSel) {
+                    drawRoundRect(colX0 + 8.0f * uiScale, ry + 4.0f * uiScale, colX1 - 8.0f * uiScale, ry + wRowH - 4.0f * uiScale,
+                                  10.0f * uiScale, sc(rgba(0.88f, 0.95f, 1.0f, 0.95f)));
+                }
+                drawText(kGalaxies[gi].displayName, colX0 + padX, ry + 27.0f * uiScale, 0.39f * uiScale, isSel ? sc(cBlue) : cInk, 0);
+                drawText(kCategoryNames[kGalaxies[gi].category], colX0 + padX, ry + 46.0f * uiScale, 0.28f * uiScale, cMuted, 0);
+                pushDeckHit(colX0 + 8.0f * uiScale, ry, colX1 - 280.0f * uiScale, ry + wRowH, HIT_WARP_CARD, gi);
 
-                if (cardY + cardH >= mDeckTopY - 24.0f && cardY <= mDeckBottomY + 24.0f) {
-                    bool isSel = (mWarpSelectedGalaxy == i);
-                    Color bg = isSel ? sc(rgba(0.09f, 0.22f, 0.48f, 0.96f)) : cCardBg;
-                    Color brd = isSel ? cGold : cCardBorder;
-                    drawCard(cardX0, cardY, cardX1, cardY + cardH, 16.0f * uiScale, bg, brd);
-                    pushDeckHit(cardX0, cardY, cardX1, cardY + cardH, HIT_WARP_CARD, i);
+                // Inline Star 1..6 pills + Warp button on right
+                float warpBtnW = 76.0f * uiScale;
+                float warpX1 = colX1 - 18.0f * uiScale;
+                float warpX0 = warpX1 - warpBtnW;
+                float btnY0 = ry + (wRowH - 32.0f * uiScale) * 0.5f;
+                float btnY1 = btnY0 + 32.0f * uiScale;
+                drawPillLabelBtn(warpX0, btnY0, warpX1, btnY1, "Warp", isSel,
+                                 isSel ? cGoldRim : cRimBlue, isSel ? cBlue : rgba(1, 1, 1, 1),
+                                 isSel ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.33f);
+                pushDeckHit(warpX0, btnY0 - 4.0f * uiScale, warpX1, btnY1 + 4.0f * uiScale, HIT_WARP_QUICK, gi);
 
-                    drawStar(cardX0 + 18.0f * uiScale, cardY + 21.0f * uiScale, 6.2f * uiScale, isSel ? cGold : cHeader, isSel ? animPhase * 0.8f : 0.0f);
-                    drawText(kGalaxies[i].displayName, cardX0 + 30.0f * uiScale, cardY + 25.0f * uiScale, 0.35f * uiScale, cTextPrimary, 0);
-
-                    const char* catName = kCategoryNames[kGalaxies[i].category];
-                    drawText(catName, cardX1 - 14.0f * uiScale, cardY + 23.0f * uiScale, 0.26f * uiScale, isSel ? cGold : rgba(0.62f, 0.78f, 0.96f, 0.85f * oa), 2);
-
-                    int maxSc = kGalaxies[i].maxScenarios;
-                    float pillW = 28.0f * uiScale;
-                    float pillGap = 5.0f * uiScale;
-                    float pStartX = cardX0 + 14.0f * uiScale;
-                    float pY = cardY + 40.0f * uiScale;
-                    float pH = 27.0f * uiScale;
-
-                    for (int s = 1; s <= maxSc; s++) {
-                        float px0 = pStartX + (s - 1) * (pillW + pillGap);
-                        float px1 = px0 + pillW;
-                        bool sActive = isSel && (mWarpSelectedScenario == s);
-                        Color pRim = sActive ? rgba(1.0f, 0.86f, 0.32f, 0.98f) : rgba(0.30f, 0.50f, 0.82f, 0.45f);
-                        Color pBg = sActive ? rgba(0.08f, 0.42f, 0.92f, 1.0f) : rgba(0.09f, 0.14f, 0.32f, 0.92f);
-                        char sBuf[8];
-                        snprintf(sBuf, sizeof(sBuf), "%d", s);
-                        drawGlossyBtn(px0, pY, px1, pY + pH, 9.0f * uiScale, pRim, pBg, sBuf, sActive ? rgba(1.0f, 0.96f, 0.78f, 1.0f) : rgba(0.78f, 0.86f, 0.98f, 0.90f), 0.31f);
-                        pushDeckHit(px0, pY, px1, pY + pH, HIT_WARP_SCENARIO, i, s);
-                    }
-
-                    float qWarpX0 = cardX1 - 78.0f * uiScale;
-                    float qWarpX1 = cardX1 - 12.0f * uiScale;
-                    Color qRim = isSel ? rgba(0.45f, 0.96f, 0.65f, 0.95f) : rgba(0.32f, 0.68f, 0.95f, 0.55f);
-                    Color qBg = isSel ? rgba(0.11f, 0.52f, 0.28f, 0.98f) : rgba(0.10f, 0.22f, 0.45f, 0.90f);
-                    drawGlossyBtn(qWarpX0, pY, qWarpX1, pY + pH, 9.0f * uiScale, qRim, qBg, "WARP", isSel ? rgba(0.92f, 1.0f, 0.94f, 1.0f) : rgba(0.78f, 0.90f, 1.0f, 0.92f), 0.29f);
-                    pushDeckHit(qWarpX0, pY, qWarpX1, pY + pH, HIT_WARP_QUICK, i);
+                int maxSc = kGalaxies[gi].maxScenarios;
+                float stW = 28.0f * uiScale;
+                float stGap = 5.0f * uiScale;
+                float stStart = warpX0 - 14.0f * uiScale - maxSc * stW - (maxSc - 1) * stGap;
+                for (int s = 1; s <= maxSc; s++) {
+                    float sx0 = stStart + (s - 1) * (stW + stGap);
+                    bool sAct = isSel && (mWarpSelectedScenario == s);
+                    char sBuf[8];
+                    snprintf(sBuf, sizeof(sBuf), "%d", s);
+                    drawPillLabelBtn(sx0, btnY0, sx0 + stW, btnY1, sBuf, sAct,
+                                     sAct ? cBlue : rgba(0.62f, 0.76f, 0.88f, 0.9f),
+                                     sAct ? cBlue : rgba(0.92f, 0.96f, 1.0f, 1.0f),
+                                     sAct ? rgba(1, 1, 1, 1) : rgba(0.28f, 0.34f, 0.42f, 1.0f), 0.32f);
+                    pushDeckHit(sx0, btnY0 - 4.0f * uiScale, sx0 + stW, btnY1 + 4.0f * uiScale, HIT_WARP_SCENARIO, gi, s);
                 }
             }
 
             if (mWarpMaxScroll > 1.0f) {
-                float thumbH = std::max(28.0f * uiScale, visibleDeckH * (visibleDeckH / totalWarpH));
-                float thumbY = mDeckTopY + (mWarpScrollY / mWarpMaxScroll) * (visibleDeckH - thumbH);
-                drawRoundRect(deckX1 - 4.0f * uiScale, thumbY, deckX1, thumbY + thumbH, 2.0f * uiScale, rgba(0.45f, 0.85f, 1.0f, 0.48f * oa));
+                float thumbH = std::max(28.0f * uiScale, visibleDeckH * (visibleDeckH / totalH));
+                float thumbY = deckTopY + (mWarpScrollY / mWarpMaxScroll) * (visibleDeckH - thumbH);
+                drawRoundRect(colX1 + 10.0f * uiScale, thumbY, colX1 + 15.0f * uiScale, thumbY + thumbH, 2.5f * uiScale, rgba(1, 1, 1, 0.55f * oa));
             }
         } else {
-            // Smooth deck scroll clamping using latest known max scroll
             mDrawerScrollY = std::max(0.0f, std::min(mDrawerScrollY, mSettingsMaxScroll));
             mDrawerScrollTarget = std::max(0.0f, std::min(mDrawerScrollTarget, mSettingsMaxScroll));
             if (fabsf(mDrawerScrollY - mDrawerScrollTarget) > 0.5f) {
@@ -3353,981 +3521,333 @@ void UIOverlay::render(int screenW, int screenH) {
                 mDrawerScrollY = mDrawerScrollTarget;
             }
 
-            float colY[2] = { 0.0f, 0.0f };
-            float cardGap = 12.0f * uiScale;
-            float scrollAreaW = deckW - (mSettingsMaxScroll > 1.0f ? 8.0f * uiScale : 0.0f);
-            float effColW = twoCol ? ((scrollAreaW - colGap) * 0.5f) : scrollAreaW;
+            float curY = deckTopY + slideY + 4.0f * uiScale - mDrawerScrollY;
+            float baseContentY = curY;
 
-            auto placeCard = [&](int prefCol, float cardH, auto func) {
-                int col = twoCol ? prefCol : 0;
-                float cX0 = deckX0 + col * (effColW + colGap);
-                float cX1 = cX0 + effColW;
-                float y = mDeckTopY + slideY + colY[col] - mDrawerScrollY;
-                colY[col] += cardH + cardGap;
-                if (y + cardH >= mDeckTopY - 24.0f && y <= mDeckBottomY + 24.0f) {
-                    func(cX0, cX1, effColW, y, cardH);
-                }
-            };
-
-            auto drawLangSliderCard = [&](float cX0, float cX1, float cw, float y, float ch) {
-                static const char* kLangNames[7] = {
-                    "English", "Espanol", "Francais", "Deutsch", "Italiano", "Nederlands", "Japanese"
-                };
-                static const char* kLangCodes[7] = {
-                    "EN", "ES", "FR", "DE", "IT", "NL", "JP"
-                };
-                drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                drawSectionTitle(cX0, y, "GAME LANGUAGE", cHeader, false);
-
-                int curLang = std::max(0, std::min(6, mSettings.languageIndex));
-                drawText(kLangNames[curLang], cX1 - 14.0f * uiScale, y + 22.0f * uiScale, 0.32f * uiScale, cGold, 2);
-
-                float trackX0 = cX0 + 24.0f * uiScale;
-                float trackX1 = cX1 - 24.0f * uiScale;
-                float trackY = y + 54.0f * uiScale;
-                float frac = (float)curLang / 6.0f;
-                float knobX = trackX0 + frac * (trackX1 - trackX0);
-
-                drawRoundRect(trackX0, trackY - 3.5f * uiScale, trackX1, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.10f, 0.16f, 0.36f, 0.95f)));
-                if (knobX > trackX0 + 1.0f) {
-                    drawRoundRect(trackX0, trackY - 3.5f * uiScale, knobX, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.14f, 0.54f, 0.98f, 1.0f)));
-                }
-                for (int l = 0; l < 7; l++) {
-                    float stepX = trackX0 + ((float)l / 6.0f) * (trackX1 - trackX0);
-                    bool isCur = (l == curLang);
-                    Color dotCol = (l <= curLang) ? sc(rgba(0.68f, 0.94f, 1.0f, 0.98f)) : sc(rgba(0.36f, 0.48f, 0.72f, 0.75f));
-                    drawCircle(stepX, trackY, 3.2f * uiScale, dotCol);
-                    drawText(kLangCodes[l], stepX, y + 84.0f * uiScale, (isCur ? 0.29f : 0.25f) * uiScale, isCur ? cTextPrimary : cTextSecondary, 1);
-                }
-                drawCircle(knobX, trackY, 11.0f * uiScale, sc(rgba(0.22f, 0.80f, 1.0f, 0.98f)));
-                drawCircle(knobX, trackY, 6.0f * uiScale, sc(rgba(1.0f, 0.98f, 0.88f, 1.0f)));
-                pushDeckHit(cX0 + 8.0f * uiScale, y + 32.0f * uiScale, cX1 - 8.0f * uiScale, y + ch - 4.0f * uiScale, HIT_SLIDER_LANGUAGE, 0, 0, trackX0, trackX1);
-                (void)cw;
-            };
-
-            auto drawHapticsCard = [&](float cX0, float cX1, float cw, float y, float ch) {
-                drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                drawSectionTitle(cX0, y, "VIBRATION & HAPTICS", cHeader, false);
-                float r1Y = y + 34.0f * uiScale;
-                drawText("Tactile Haptic Feedback", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                drawText("Vibration pulse on buttons & UI clicks", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                drawM3Switch(cX1 - swW - 14.0f * uiScale, r1Y + 8.0f * uiScale, swW, swH, mSwAnimHaptics);
-                pushDeckHit(cX0 + 8.0f * uiScale, r1Y, cX1 - 8.0f * uiScale, y + ch - 4.0f * uiScale, HIT_TOGGLE_HAPTICS);
-                (void)cw;
-            };
-
-            auto drawDonateAndLogCards = [&](int col) {
-                placeCard(col, 126.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "SAVE DATA BACKUP & TRANSFER", cHeader, true);
-                    bool hasSave = mCachedHasSave;
-                    if (hasSave) {
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 34.0f * uiScale, "Save Active (GameData.bin)", sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)), sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)), sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)));
-                    } else {
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 34.0f * uiScale, "No Save Found Yet", sc(rgba(0.36f, 0.28f, 0.10f, 0.90f)), sc(rgba(1.0f, 0.88f, 0.42f, 1.0f)), cGold);
+            // Helper: draw one ice-white grouped card containing N uniform rows!
+            auto beginGroup = [&](const char* title, float bodyH) -> float {
+                if (title && title[0]) {
+                    if (curY + 24.0f * uiScale >= deckTopY - 24.0f && curY <= deckBotY + 24.0f) {
+                        drawGroupHeader(curY, title);
                     }
-                    drawText("Back up or transfer your Stars across devices (.zip / .bin)", cX0 + 14.0f * uiScale, y + 71.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-                    float gap = 10.0f * uiScale;
-                    float btnW = (cw - 28.0f * uiScale - gap) * 0.5f;
-                    float btnY = y + 81.0f * uiScale;
-                    float btnX0 = cX0 + 14.0f * uiScale;
-                    float btnX1 = btnX0 + btnW + gap;
-                    drawGlossyBtn(btnX0, btnY, btnX0 + btnW, btnY + 35.0f * uiScale, 13.0f * uiScale,
-                                  rgba(0.30f, 0.80f, 0.99f, 0.90f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                  "EXPORT SAVE", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.29f);
-                    pushDeckHit(btnX0, btnY, btnX0 + btnW, btnY + 35.0f * uiScale, HIT_EXPORT_SAVE);
-                    drawGlossyBtn(btnX1, btnY, btnX1 + btnW, btnY + 35.0f * uiScale, 13.0f * uiScale,
-                                  rgba(1.0f, 0.86f, 0.30f, 0.92f), rgba(0.76f, 0.48f, 0.04f, 0.98f),
-                                  "IMPORT SAVE", rgba(1.0f, 0.99f, 0.90f, 1.0f), 0.29f);
-                    pushDeckHit(btnX1, btnY, btnX1 + btnW, btnY + 35.0f * uiScale, HIT_IMPORT_SAVE);
-                });
-
-                placeCard(col, 118.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, sc(rgba(0.95f, 0.42f, 0.46f, 0.55f)));
-                    drawSectionTitle(cX0, y, "SUPPORT & DONATIONS", sc(rgba(0.98f, 0.48f, 0.52f, 1.0f)), true);
-                    drawText("Support GalaxyMobile development on Ko-fi!", cX0 + 14.0f * uiScale, y + 40.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    float btnY = y + 56.0f * uiScale;
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 44.0f * uiScale, 15.0f * uiScale,
-                                  rgba(1.0f, 0.62f, 0.66f, 0.85f), rgba(0.84f, 0.22f, 0.28f, 0.96f),
-                                  "DONATE ON KO-FI (ko-fi.com/sebsies)", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 44.0f * uiScale, HIT_DONATE);
-                    (void)cw;
-                });
-
-                placeCard(col, 118.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "DEBUG & DIAGNOSTICS", cHeader, false);
-                    drawText("Export engine log & device info for troubleshooting", cX0 + 14.0f * uiScale, y + 40.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    float btnY = y + 56.0f * uiScale;
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 44.0f * uiScale, 15.0f * uiScale,
-                                  rgba(0.30f, 0.78f, 0.98f, 0.85f), rgba(0.06f, 0.38f, 0.86f, 0.96f),
-                                  "SHARE DEBUG LOG", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.32f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 44.0f * uiScale, HIT_SHARE_LOG);
-                    (void)cw;
-                });
+                    curY += 24.0f * uiScale;
+                }
+                float cardY = curY;
+                if (cardY + bodyH >= deckTopY - 24.0f && cardY <= deckBotY + 24.0f) {
+                    drawWiiCard9(colX0, cardY, colX1, cardY + bodyH, cRimBlue, cCardWhite, oa);
+                }
+                curY += bodyH + 16.0f * uiScale;
+                return cardY;
             };
 
-            auto drawRiivolutionModsCard = [&](int col) {
-                int totalMods = port_mods_count();
-                int shownMods = std::min(totalMods, 5);
-                bool pendingRestart = (port_mods_has_pending_changes() != 0);
+            auto drawRowToggle = [&](float ry, bool div, const char* label, const char* sub, float anim, int hitKind, int hitArg = 0) {
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                if (sub && sub[0]) {
+                    drawText(label, colX0 + padX, ry + 23.0f * uiScale, 0.38f * uiScale, cInk, 0);
+                    drawText(sub,   colX0 + padX, ry + 41.0f * uiScale, 0.27f * uiScale, cMuted, 0);
+                } else {
+                    drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                }
+                drawWiiSwitch(colX1 - padX - swW, midY - swH * 0.5f, swW, swH, anim, oa);
+                pushDeckHit(colX0 + 8.0f * uiScale, ry, colX1 - 8.0f * uiScale, ry + rowH, hitKind, hitArg);
+            };
+
+            auto drawRowSeg = [&](float ry, bool div, const char* label, float segW, const char** opts, int count, int activeIdx, int hitKind, const int* mapArg = nullptr) {
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                float sx1 = colX1 - padX;
+                float sx0 = sx1 - segW;
+                float sy0 = midY - 17.0f * uiScale, sy1 = midY + 17.0f * uiScale;
+                drawWiiSeg(sx0, sy0, sx1, sy1, opts, count, activeIdx, oa);
+                drawRowSegHits(sx0, sy0 - 4.0f * uiScale, sx1, sy1 + 4.0f * uiScale, count, hitKind, mapArg);
+            };
+
+            auto drawRowSlider = [&](float ry, bool div, const char* label, const char* valTxt, float frac, int dots, int hitKind) {
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                float tx1 = colX1 - padX - 78.0f * uiScale;
+                float tx0 = tx1 - 210.0f * uiScale;
+                drawWiiSlider(tx0, tx1, midY, frac, dots, oa);
+                drawText(valTxt, colX1 - padX, midY + 5.5f * uiScale, 0.34f * uiScale, sc(cBlue), 2);
+                pushDeckHit(tx0 - 14.0f * uiScale, ry + 4.0f * uiScale, tx1 + 14.0f * uiScale, ry + rowH - 4.0f * uiScale, hitKind, 0, 0, tx0, tx1);
+            };
+
+            auto drawRowAction = [&](float ry, bool div, const char* label, const char* sub, const char* btnLbl, bool primary, int hitKind, int hitArg = 0, float btnW = 136.0f) {
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                if (sub && sub[0]) {
+                    drawText(label, colX0 + padX, ry + 23.0f * uiScale, 0.38f * uiScale, cInk, 0);
+                    drawText(sub,   colX0 + padX, ry + 41.0f * uiScale, 0.27f * uiScale, cMuted, 0);
+                } else {
+                    drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                }
+                float bx1 = colX1 - padX;
+                float bx0 = bx1 - btnW * uiScale;
+                float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                drawPillLabelBtn(bx0, by0, bx1, by1, btnLbl, primary,
+                                 primary ? cBlue : cRimBlue, primary ? cBlue : rgba(1, 1, 1, 1),
+                                 primary ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.34f);
+                pushDeckHit(bx0 - 4.0f * uiScale, ry + 2.0f * uiScale, bx1 + 4.0f * uiScale, ry + rowH - 2.0f * uiScale, hitKind, hitArg);
+            };
+
+            auto drawRowDualAction = [&](float ry, bool div, const char* label, const char* lblA, bool primA, int kindA, const char* lblB, int kindB) {
+                if (div) drawRowDivider(colX0, colX1, ry);
+                float midY = ry + rowH * 0.5f;
+                drawText(label, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                float bw = 112.0f * uiScale;
+                float gap = 10.0f * uiScale;
+                float b1x1 = colX1 - padX, b1x0 = b1x1 - bw;
+                float b0x1 = b1x0 - gap,   b0x0 = b0x1 - bw;
+                float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                drawPillLabelBtn(b0x0, by0, b0x1, by1, lblA, primA,
+                                 primA ? cBlue : cRimBlue, primA ? cBlue : rgba(1, 1, 1, 1),
+                                 primA ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.33f);
+                drawPillLabelBtn(b1x0, by0, b1x1, by1, lblB, false,
+                                 cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.33f);
+                pushDeckHit(b0x0, by0 - 4.0f * uiScale, b0x1, by1 + 4.0f * uiScale, kindA);
+                pushDeckHit(b1x0, by0 - 4.0f * uiScale, b1x1, by1 + 4.0f * uiScale, kindB);
+            };
+
+            auto drawRiivolutionGroup = [&]() {
+                int modCount = port_mods_count();
+                int shown = std::min(modCount, 6);
+                int rows = 1 + shown;
+                float y0 = beginGroup("Riivolution Mods", rows * rowH);
                 int enabledCount = 0;
-                for (int mi = 0; mi < totalMods; mi++) {
+                for (int i = 0; i < modCount; i++) {
                     PortModInfo info{};
-                    if (port_mods_get(mi, &info) && info.enabled) enabledCount++;
+                    if (port_mods_get(i, &info) && info.enabled) enabledCount++;
                 }
-                float rowH = 44.0f * uiScale;
-                float baseH = (totalMods > 0 ? 120.0f : 124.0f) * uiScale;
-                if (pendingRestart) baseH += 22.0f * uiScale;
-                float cardH = baseH + shownMods * rowH;
-
-                placeCard(col, cardH, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, enabledCount > 0 ? cCardBorderGold : cCardBorder);
-                    drawSectionTitle(cX0, y, "RIIVOLUTION MODS", enabledCount > 0 ? cGold : cHeader, enabledCount > 0);
-                    char chipBuf[64];
-                    if (totalMods == 0) {
-                        snprintf(chipBuf, sizeof(chipBuf), "None Installed");
-                    } else {
-                        snprintf(chipBuf, sizeof(chipBuf), "%d Active / %d Installed", enabledCount, totalMods);
-                    }
-                    drawStatusChip(cX0 + 14.0f * uiScale, y + 34.0f * uiScale, chipBuf,
-                                   enabledCount > 0 ? sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)) : sc(rgba(0.18f, 0.22f, 0.32f, 0.90f)),
-                                   enabledCount > 0 ? sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)) : cTextSecondary,
-                                   enabledCount > 0 ? sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)) : cHeader);
-
-                    float curY = y + 66.0f * uiScale;
-                    if (totalMods == 0) {
-                        drawText("Install Riivolution .zip or /sdcard/Riivolution packs",
-                                 cX0 + 14.0f * uiScale, curY + 6.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-                        curY += 14.0f * uiScale;
-                    } else {
-                        for (int mi = 0; mi < shownMods; mi++) {
-                            PortModInfo info{};
-                            if (!port_mods_get(mi, &info)) continue;
-                            float ry = curY + mi * rowH;
-                            drawRoundRect(cX0 + 10.0f * uiScale, ry + 2.0f * uiScale,
-                                          cX1 - 10.0f * uiScale, ry + rowH - 2.0f * uiScale,
-                                          10.0f * uiScale, sc(rgba(0.10f, 0.16f, 0.28f, 0.72f)));
-                            char titleBuf[64];
-                            snprintf(titleBuf, sizeof(titleBuf), "%.24s", info.name);
-                            drawText(titleBuf, cX0 + 18.0f * uiScale, ry + 18.0f * uiScale, 0.31f * uiScale, cTextPrimary, 0);
-                            char subBuf[96];
-                            if (info.ppcPatchCount > 0) {
-                                snprintf(subBuf, sizeof(subBuf), "%d files • %d PPC ASM skipped", info.fileCount, info.ppcPatchCount);
-                            } else {
-                                snprintf(subBuf, sizeof(subBuf), "%d files • %d new%s", info.fileCount, info.createdCount,
-                                         info.saveId[0] ? " • Mod Save" : "");
-                            }
-                            drawText(subBuf, cX0 + 18.0f * uiScale, ry + 34.0f * uiScale, 0.22f * uiScale, cTextSecondary, 0);
-                            drawM3Switch(cX1 - swW - 18.0f * uiScale, ry + 8.0f * uiScale, swW, swH, info.enabled ? 1.0f : 0.0f);
-                            pushDeckHit(cX0 + 10.0f * uiScale, ry, cX1 - 10.0f * uiScale, ry + rowH, HIT_TOGGLE_MOD, mi);
-                        }
-                        curY += shownMods * rowH + 6.0f * uiScale;
-                    }
-
-                    if (pendingRestart) {
-                        drawText("Restart app to apply mod changes on next boot!",
-                                 cX0 + 14.0f * uiScale, curY + 8.0f * uiScale, 0.24f * uiScale, cGold, 0);
-                        curY += 20.0f * uiScale;
-                    }
-
-                    float btnY = curY + 2.0f * uiScale;
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  rgba(0.32f, 0.78f, 0.99f, 0.88f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                  totalMods > 0 ? "INSTALL / MANAGE MODS" : "INSTALL RIIVOLUTION MOD",
-                                  rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.30f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, HIT_OPEN_MOD_INSTALLER);
-                    (void)cw;
-                });
+                char sub[64];
+                if (modCount == 0) snprintf(sub, sizeof(sub), "No mods installed yet");
+                else snprintf(sub, sizeof(sub), "%d installed, %d enabled (restart to apply)", modCount, enabledCount);
+                drawRowAction(y0, false, "Mod Studio", sub, "Open", true, HIT_OPEN_MOD_INSTALLER, 0, 110.0f);
+                for (int i = 0; i < shown; i++) {
+                    PortModInfo info{};
+                    if (!port_mods_get(i, &info)) continue;
+                    char mSub[64];
+                    snprintf(mSub, sizeof(mSub), "%d files%s", info.fileCount, info.enabled != info.activeAtBoot ? " - restart pending" : "");
+                    drawRowToggle(y0 + (i + 1) * rowH, true, info.name, mSub, info.enabled ? 1.0f : 0.0f, HIT_TOGGLE_MOD, i);
+                }
             };
 
             if (mInstallerMode == 0) {
                 if (mSettingsTab == 0) {
-                // =====================================================
-                // Tab 0: Controls
-                // =====================================================
-                placeCard(0, 244.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "ON-SCREEN CONTROLS (HUD)", cHeader, true);
+                    // ---------- Controls ----------
+                    float y = beginGroup("Touch Controls", 7 * rowH);
+                    drawRowToggle(y + 0 * rowH, false, "On-Screen Controls", nullptr, mSwAnimShowControls, HIT_TOGGLE_SHOW_CONTROLS);
+                    drawRowToggle(y + 1 * rowH, true,  "Camera D-Pad",       nullptr, mSwAnimShowDpad,     HIT_TOGGLE_SHOW_DPAD);
+                    static const char* kSide[2] = { "Left", "Right" };
+                    drawRowSeg(y + 2 * rowH, true, "D-Pad Side", 180.0f * uiScale, kSide, 2, mSettings.dpadOnRight ? 1 : 0, HIT_SEG_DPAD_SIDE);
+                    static const char* kStick[2] = { "Dynamic", "Fixed" };
+                    drawRowSeg(y + 3 * rowH, true, "Stick Mode", 200.0f * uiScale, kStick, 2, mSettings.dynamicStick ? 0 : 1, HIT_SEG_STICK_MODE);
+                    static const char* kOp[4] = { "25%", "50%", "75%", "100%" };
+                    int opIdx = (mSettings.opacity < 0.37f) ? 0 : (mSettings.opacity < 0.62f) ? 1 : (mSettings.opacity < 0.87f) ? 2 : 3;
+                    drawRowSeg(y + 4 * rowH, true, "Opacity", 272.0f * uiScale, kOp, 4, opIdx, HIT_SEG_OPACITY);
+                    static const char* kSz[3] = { "Small", "Normal", "Large" };
+                    int szIdx = (mSettings.scale < 0.92f) ? 0 : (mSettings.scale < 1.12f) ? 1 : 2;
+                    drawRowSeg(y + 5 * rowH, true, "Button Size", 240.0f * uiScale, kSz, 3, szIdx, HIT_SEG_BTN_SIZE);
+                    drawRowDualAction(y + 6 * rowH, true, "Touch Layout", "Edit Layout", true, HIT_LAYOUT_EDIT, "Reset", HIT_LAYOUT_RESET);
 
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("Show Controls", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Display virtual thumbstick & buttons", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r1Y + 8.0f * uiScale, swW, swH, mSwAnimShowControls);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r1Y, cX1 - 8.0f * uiScale, r1Y + 44.0f * uiScale, HIT_TOGGLE_SHOW_CONTROLS);
+                    float y2 = beginGroup("Pointer & Motion", 4 * rowH);
+                    static const char* kRs[2] = { "Pointer", "Camera" };
+                    drawRowSeg(y2 + 0 * rowH, false, "Right Stick", 200.0f * uiScale, kRs, 2, mSettings.rightStickPointer ? 0 : 1, HIT_SEG_RIGHT_STICK_MODE);
+                    char sVal[16];
+                    snprintf(sVal, sizeof(sVal), "%.2fx", mSettings.rightStickSensitivity);
+                    drawRowSlider(y2 + 1 * rowH, true, "Pointer Speed", sVal, (mSettings.rightStickSensitivity - 0.50f) / 2.50f, 0, HIT_SLIDER_SENSITIVITY);
+                    static const char* kTilt[2] = { "Gyro", "Stick" };
+                    drawRowSeg(y2 + 2 * rowH, true, "Tilt Galaxies", 180.0f * uiScale, kTilt, 2, mSettings.gyroTilt ? 0 : 1, HIT_SEG_TILT_MODE);
+                    drawRowToggle(y2 + 3 * rowH, true, "Haptics", "Vibration on buttons and UI taps", mSwAnimHaptics, HIT_TOGGLE_HAPTICS);
+                } else if (mSettingsTab == 1) {
+                    // ---------- Display ----------
+                    float y = beginGroup("Screen & Quality", 4 * rowH);
+                    static const char* kAsp[3] = { "16:9", "4:3", "Full" };
+                    drawRowSeg(y + 0 * rowH, false, "Aspect Ratio", 252.0f * uiScale, kAsp, 3, std::max(0, std::min(2, mSettings.aspectMode)), HIT_SEG_ASPECT_MODE);
+                    drawRowToggle(y + 1 * rowH, true, "Camera Cutout", "Extend image into punch-hole area", mSwAnimCameraCutout, HIT_TOGGLE_CAMERA_CUTOUT);
+                    // Display order: SD(4), 720p(0), 900p(1), 1080p(2), Ultra(3)
+                    static const char* kResLbl[5] = { "SD", "720p", "900p", "1080p", "Ultra" };
+                    static const int kResMap[5] = { 4, 0, 1, 2, 3 };
+                    int dispIdx = 3;
+                    for (int k = 0; k < 5; k++) if (kResMap[k] == mSettings.graphicsPreset) dispIdx = k;
+                    drawRowSeg(y + 2 * rowH, true, "Resolution", 320.0f * uiScale, kResLbl, 5, dispIdx, HIT_SEG_RESOLUTION, kResMap);
+                    drawRowToggle(y + 3 * rowH, true, "HD UI & Textures", "Sharp upscaled HUD and icons", mSwAnimHdUi, HIT_TOGGLE_HD_UI);
 
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 80.0f * uiScale, cX1 - 14.0f * uiScale, y + 81.0f * uiScale, 0.5f, cDivider);
+                    int fpsRows = mSettings.showFpsCounter ? 4 : 2;
+                    float y2 = beginGroup("Frame Rate", fpsRows * rowH);
+                    int fpsCap = std::max(30, std::min(60, mSettings.fpsLimit));
+                    char fVal[20];
+                    snprintf(fVal, sizeof(fVal), "%d FPS", fpsCap);
+                    drawRowSlider(y2 + 0 * rowH, false, "FPS Limit", fVal, (float)(fpsCap - 30) / 30.0f, 4, HIT_SLIDER_FPS_LIMIT);
+                    drawRowToggle(y2 + 1 * rowH, true, "FPS Counter", nullptr, mSwAnimFpsCounter, HIT_TOGGLE_FPS_COUNTER);
+                    if (mSettings.showFpsCounter) {
+                        float ry = y2 + 2 * rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        float midY = ry + rowH * 0.5f;
+                        char pctBuf[32];
+                        snprintf(pctBuf, sizeof(pctBuf), "FPS Size (%d%%)", (int)lroundf(mSettings.fpsScale * 100.0f));
+                        drawText(pctBuf, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                        float bw = 46.0f * uiScale, gap = 8.0f * uiScale;
+                        float bx1 = colX1 - padX, bx0 = bx1 - bw;
+                        float ax1 = bx0 - gap,    ax0 = ax1 - bw;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        drawPillLabelBtn(ax0, by0, ax1, by1, "-", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.40f);
+                        drawPillLabelBtn(bx0, by0, bx1, by1, "+", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.40f);
+                        pushDeckHit(ax0, by0 - 4.0f * uiScale, ax1, by1 + 4.0f * uiScale, HIT_STEP_FPS_SCALE, -1);
+                        pushDeckHit(bx0, by0 - 4.0f * uiScale, bx1, by1 + 4.0f * uiScale, HIT_STEP_FPS_SCALE, 1);
 
-                    float r2Y = y + 82.0f * uiScale;
-                    drawText("Camera D-Pad", cX0 + 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Directional camera rotation dial", cX0 + 14.0f * uiScale, r2Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r2Y + 8.0f * uiScale, swW, swH, mSwAnimShowDpad);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r2Y, cX1 - 8.0f * uiScale, r2Y + 44.0f * uiScale, HIT_TOGGLE_SHOW_DPAD);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 128.0f * uiScale, cX1 - 14.0f * uiScale, y + 129.0f * uiScale, 0.5f, cDivider);
-
-                    float r3Y = y + 130.0f * uiScale;
-                    drawText("D-Pad Placement", cX0 + 14.0f * uiScale, r3Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* dpadSideOpts[2] = {"Left Hand", "Right Hand"};
-                    float grpW = cw - 28.0f * uiScale;
-                    float segY0 = r3Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, segY0, grpW, 30.0f * uiScale, dpadSideOpts, 2, mSettings.dpadOnRight ? 1 : 0);
-                    for (int s = 0; s < 2; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.5f);
-                        pushDeckHit(sx0, segY0 - 4.0f * uiScale, sx0 + grpW * 0.5f, segY0 + 34.0f * uiScale, HIT_SEG_DPAD_SIDE, s);
+                        drawRowDualAction(y2 + 3 * rowH, true, "Counter Position", "Move", true, HIT_FPS_EDIT, "Reset", HIT_FPS_RESET);
                     }
+                } else if (mPlusEdition && mSettingsTab == 2) {
+                    // ---------- Mods (Plus) ----------
+                    float y = beginGroup("Gameplay Mods", 4 * rowH);
+                    drawRowToggle(y + 0 * rowH, false, "Skip Cutscenes",       "Bypass intro and event demos",          mSwAnimSkipCutscenes,   HIT_TOGGLE_SKIP_CUTSCENES);
+                    drawRowToggle(y + 1 * rowH, true,  "Infinite Health",      "Keep hero locked at 6 HP",              mSwAnimInfiniteHp,      HIT_TOGGLE_INF_HP);
+                    drawRowToggle(y + 2 * rowH, true,  "Infinite Power-Up",    "Keep Fire, Bee, Boo and Ice active",    mSwAnimInfinitePowerup, HIT_TOGGLE_INF_POWERUP);
+                    drawRowToggle(y + 3 * rowH, true,  "Flight Everywhere",    "Use Red Star flight in any galaxy",     mSwAnimFlightEverywhere,HIT_TOGGLE_FLIGHT);
 
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 184.0f * uiScale, cX1 - 14.0f * uiScale, y + 185.0f * uiScale, 0.5f, cDivider);
-
-                    float r4Y = y + 186.0f * uiScale;
-                    drawText("Joystick Placement", cX0 + 14.0f * uiScale, r4Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* joyOpts[2] = {"Dynamic (Touch)", "Fixed Anchor"};
-                    float joyY0 = r4Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, joyY0, grpW, 30.0f * uiScale, joyOpts, 2, mSettings.dynamicStick ? 0 : 1);
-                    for (int s = 0; s < 2; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.5f);
-                        pushDeckHit(sx0, joyY0 - 4.0f * uiScale, sx0 + grpW * 0.5f, joyY0 + 34.0f * uiScale, HIT_SEG_STICK_MODE, s);
+                    float pGridH = 104.0f * uiScale;
+                    float y2 = beginGroup("Hero & Abilities", 3 * rowH + pGridH);
+                    {
+                        float ry = y2;
+                        float midY = ry + rowH * 0.5f;
+                        drawText("Character", colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                        bool isLuigi = (mSettings.playerCharacter != 0);
+                        float bw = 112.0f * uiScale, gap = 10.0f * uiScale;
+                        float lx1 = colX1 - padX, lx0 = lx1 - bw;
+                        float mx1 = lx0 - gap,    mx0 = mx1 - bw;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        drawPillLabelBtn(mx0, by0, mx1, by1, "Mario", !isLuigi,
+                                         !isLuigi ? rgba(0.88f, 0.22f, 0.22f, 1.0f) : cRimBlue,
+                                         !isLuigi ? rgba(0.90f, 0.24f, 0.24f, 1.0f) : rgba(1, 1, 1, 1),
+                                         !isLuigi ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.34f);
+                        drawPillLabelBtn(lx0, by0, lx1, by1, "Luigi", isLuigi,
+                                         isLuigi ? rgba(0.18f, 0.68f, 0.32f, 1.0f) : cRimBlue,
+                                         isLuigi ? rgba(0.18f, 0.68f, 0.32f, 1.0f) : rgba(1, 1, 1, 1),
+                                         isLuigi ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.34f);
+                        drawSmgIcon(smg_ui::TEX_ICON_MARIO, mx0 + 18.0f * uiScale, midY, 20.0f * uiScale, oa);
+                        drawSmgIcon(smg_ui::TEX_ICON_LUIGI, lx0 + 18.0f * uiScale, midY, 20.0f * uiScale, oa);
+                        pushDeckHit(mx0, by0 - 4.0f * uiScale, mx1, by1 + 4.0f * uiScale, HIT_SEG_CHARACTER, 0);
+                        pushDeckHit(lx0, by0 - 4.0f * uiScale, lx1, by1 + 4.0f * uiScale, HIT_SEG_CHARACTER, 1);
                     }
-                });
-
-                placeCard(0, 186.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "CONTROLLER (GAMEPAD & POINTER)", cHeader, false);
-
-                    float grpW = cw - 28.0f * uiScale;
-                    float r1Y = y + 32.0f * uiScale;
-                    drawText("Right Joystick Mode", cX0 + 14.0f * uiScale, r1Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* rStickOpts[2] = {"Star Pointer", "Camera"};
-                    float rsY0 = r1Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, rsY0, grpW, 30.0f * uiScale, rStickOpts, 2, mSettings.rightStickPointer ? 0 : 1);
-                    for (int s = 0; s < 2; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.5f);
-                        pushDeckHit(sx0, rsY0 - 4.0f * uiScale, sx0 + grpW * 0.5f, rsY0 + 34.0f * uiScale, HIT_SEG_RIGHT_STICK_MODE, s);
-                    }
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 88.0f * uiScale, cX1 - 14.0f * uiScale, y + 89.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 92.0f * uiScale;
-                    drawText("Pointer Sensitivity", cX0 + 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.33f * uiScale, cTextPrimary, 0);
-                    float curSens = std::max(0.50f, std::min(3.00f, mSettings.rightStickSensitivity));
-                    char sensTxt[32];
-                    snprintf(sensTxt, sizeof(sensTxt), "%.2fx (%d%%)", curSens, (int)lroundf(curSens * 100.0f));
-                    drawText(sensTxt, cX1 - 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.32f * uiScale, cGold, 2);
-
-                    float trackX0 = cX0 + 24.0f * uiScale;
-                    float trackX1 = cX1 - 24.0f * uiScale;
-                    float trackY = r2Y + 46.0f * uiScale;
-                    float frac = (curSens - 0.50f) / 2.50f;
-                    float knobX = trackX0 + frac * (trackX1 - trackX0);
-
-                    drawRoundRect(trackX0, trackY - 3.5f * uiScale, trackX1, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.10f, 0.16f, 0.36f, 0.95f)));
-                    if (knobX > trackX0 + 1.0f) {
-                        drawRoundRect(trackX0, trackY - 3.5f * uiScale, knobX, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.14f, 0.54f, 0.98f, 1.0f)));
-                    }
-                    static const char* kSensTicks[6] = {"0.5x", "1.0x", "1.5x", "2.0x", "2.5x", "3.0x"};
-                    for (int s = 0; s < 6; s++) {
-                        float stepFrac = (float)s / 5.0f;
-                        float stepX = trackX0 + stepFrac * (trackX1 - trackX0);
-                        Color dotCol = (stepFrac <= frac + 0.01f) ? sc(rgba(0.68f, 0.94f, 1.0f, 0.98f)) : sc(rgba(0.36f, 0.48f, 0.72f, 0.75f));
-                        drawCircle(stepX, trackY, 3.2f * uiScale, dotCol);
-                        drawText(kSensTicks[s], stepX, r2Y + 76.0f * uiScale, 0.24f * uiScale, cTextSecondary, 1);
-                    }
-                    drawCircle(knobX, trackY, 11.0f * uiScale, sc(rgba(0.22f, 0.80f, 1.0f, 0.98f)));
-                    drawCircle(knobX, trackY, 6.0f * uiScale, sc(rgba(1.0f, 0.98f, 0.88f, 1.0f)));
-                    pushDeckHit(cX0 + 8.0f * uiScale, r2Y + 24.0f * uiScale, cX1 - 8.0f * uiScale, r2Y + 74.0f * uiScale, HIT_SLIDER_SENSITIVITY, 0, 0, trackX0, trackX1);
-                });
-
-                placeCard(1, 210.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "CUSTOMIZE TOUCH CONTROLS", cHeader, true);
-
-                    float grpW = cw - 28.0f * uiScale;
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("Opacity Level", cX0 + 14.0f * uiScale, r1Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* opOpts[4] = {"25%", "50%", "75%", "100%"};
-                    int opIdx = (fabsf(mSettings.opacity - 0.25f) < 0.12f) ? 0 : (fabsf(mSettings.opacity - 0.50f) < 0.12f) ? 1 : (fabsf(mSettings.opacity - 0.75f) < 0.12f) ? 2 : 3;
-                    float opY0 = r1Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, opY0, grpW, 30.0f * uiScale, opOpts, 4, opIdx);
-                    for (int s = 0; s < 4; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.25f);
-                        pushDeckHit(sx0, opY0 - 4.0f * uiScale, sx0 + grpW * 0.25f, opY0 + 34.0f * uiScale, HIT_SEG_OPACITY, s);
-                    }
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 90.0f * uiScale, cX1 - 14.0f * uiScale, y + 91.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 94.0f * uiScale;
-                    drawText("Button Size", cX0 + 14.0f * uiScale, r2Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* scOpts[3] = {"Small (85%)", "Medium (100%)", "Large (125%)"};
-                    int scIdx = (fabsf(mSettings.scale - 0.85f) < 0.08f) ? 0 : (fabsf(mSettings.scale - 1.25f) < 0.08f) ? 2 : 1;
-                    float scY0 = r2Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, scY0, grpW, 30.0f * uiScale, scOpts, 3, scIdx);
-                    for (int s = 0; s < 3; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW / 3.0f);
-                        pushDeckHit(sx0, scY0 - 4.0f * uiScale, sx0 + grpW / 3.0f, scY0 + 34.0f * uiScale, HIT_SEG_BTN_SIZE, s);
-                    }
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 150.0f * uiScale, cX1 - 14.0f * uiScale, y + 151.0f * uiScale, 0.5f, cDivider);
-
-                    float r3Y = y + 156.0f * uiScale;
-                    float b1X0 = cX0 + 14.0f * uiScale;
-                    float b1X1 = b1X0 + (cw - 36.0f * uiScale) * 0.62f;
-                    float b2X0 = b1X1 + 8.0f * uiScale;
-                    float b2X1 = cX1 - 14.0f * uiScale;
-                    drawGlossyBtn(b1X0, r3Y, b1X1, r3Y + 38.0f * uiScale, 15.0f * uiScale,
-                                  rgba(0.32f, 0.78f, 0.99f, 0.85f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                  "Reposition Layout", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.33f);
-                    pushDeckHit(b1X0, r3Y, b1X1, r3Y + 38.0f * uiScale, HIT_LAYOUT_EDIT);
-
-                    drawGlossyBtn(b2X0, r3Y, b2X1, r3Y + 38.0f * uiScale, 15.0f * uiScale,
-                                  rgba(0.92f, 0.45f, 0.48f, 0.65f), rgba(0.42f, 0.14f, 0.18f, 0.95f),
-                                  "Reset", rgba(1.0f, 0.78f, 0.78f, 1.0f), 0.33f);
-                    pushDeckHit(b2X0, r3Y, b2X1, r3Y + 38.0f * uiScale, HIT_LAYOUT_RESET);
-                });
-
-                placeCard(1, 108.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "MOTION & TILT GALAXIES", cHeader, false);
-                    float grpW = cw - 28.0f * uiScale;
-                    drawText("Star Ball & Manta Ray Steering", cX0 + 14.0f * uiScale, y + 44.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    const char* tiltOpts[2] = {"Gyro (Tilt)", "Joystick"};
-                    float segY0 = y + 52.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, segY0, grpW, 30.0f * uiScale, tiltOpts, 2, mSettings.gyroTilt ? 0 : 1);
-                    for (int s = 0; s < 2; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.5f);
-                        pushDeckHit(sx0, segY0 - 4.0f * uiScale, sx0 + grpW * 0.5f, segY0 + 34.0f * uiScale, HIT_SEG_TILT_MODE, s);
-                    }
-                    drawText("Steer motion-only galaxies with phone tilt or main stick", cX0 + 14.0f * uiScale, y + 97.0f * uiScale, 0.23f * uiScale, cTextSecondary, 0);
-                });
-
-                placeCard(1, 118.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, cCardBorderGold);
-                    drawSectionTitle(cX0, y, "STAR POINTER FLIGHT TIPS", cGold, true);
-                    drawText("• Touch anywhere on screen to aim Star Bits manually.", cX0 + 16.0f * uiScale, y + 48.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    drawText("• Connect a controller to use Right Stick as Star Pointer or Camera.", cX0 + 16.0f * uiScale, y + 70.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    drawText("• Use Reposition Layout to freely drag sticks, buttons & camera dial.", cX0 + 16.0f * uiScale, y + 92.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    (void)cw;
-                });
-            } else if (mSettingsTab == 1) {
-                // =====================================================
-                // Tab 1: Display & FPS
-                // =====================================================
-                placeCard(0, 158.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "DISPLAY & VIEWPORT", cHeader, true);
-
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("Aspect Ratio", cX0 + 14.0f * uiScale, r1Y + 14.0f * uiScale, 0.34f * uiScale, cTextPrimary, 0);
-                    float grpW = cw - 28.0f * uiScale;
-                    static const char* kAspectOpts[3] = { "4:3", "16:9", "Fullscreen" };
-                    static const int kAspectBySeg[3] = { 1, 0, 2 };
-                    static const int kSegByAspect[3] = { 1, 0, 2 };
-                    int activeSeg = (mSettings.aspectMode >= 0 && mSettings.aspectMode < 3) ? kSegByAspect[mSettings.aspectMode] : 1;
-                    float segY = r1Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, segY, grpW, 30.0f * uiScale, kAspectOpts, 3, activeSeg);
-                    for (int s = 0; s < 3; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW / 3.0f);
-                        pushDeckHit(sx0, segY - 4.0f * uiScale, sx0 + grpW / 3.0f, segY + 34.0f * uiScale, HIT_SEG_ASPECT_MODE, kAspectBySeg[s]);
-                    }
-                    const char* aspectDesc = (mSettings.aspectMode == 1)
-                        ? "Classic 4:3 view with unscaled 4:3 game HUD"
-                        : ((mSettings.aspectMode == 2)
-                            ? "Ultrawide Hor+ 3D FOV with safe-framed HUD"
-                            : "Standard 16:9 widescreen with framed HUD");
-                    drawText(aspectDesc, cX0 + 14.0f * uiScale, segY + 42.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 102.0f * uiScale, cX1 - 14.0f * uiScale, y + 103.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 105.0f * uiScale;
-                    drawText("Show Camera Cutout", cX0 + 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Extend display into camera punch-hole", cX0 + 14.0f * uiScale, r2Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r2Y + 8.0f * uiScale, swW, swH, mSwAnimCameraCutout);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r2Y, cX1 - 8.0f * uiScale, r2Y + 46.0f * uiScale, HIT_TOGGLE_CAMERA_CUTOUT);
-                });
-
-                placeCard(0, 180.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "3D RENDER RESOLUTION PRESET", cHeader, false);
-
-                    float r1Y = y + 36.0f * uiScale;
-                    float grpW = cw - 28.0f * uiScale;
-                    static const char* kPresetNames[5] = { "480p", "720p", "900p", "1080p", "Ultra" };
-                    static const int kSegmentByPreset[5] = { 1, 2, 3, 4, 0 };
-                    static const int kPresetBySegment[5] = { 4, 0, 1, 2, 3 };
-                    int activeSeg = (mSettings.graphicsPreset >= 0 && mSettings.graphicsPreset < 5) ? kSegmentByPreset[mSettings.graphicsPreset] : 3;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, r1Y, grpW, 34.0f * uiScale, kPresetNames, 5, activeSeg);
-                    for (int s = 0; s < 5; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW * 0.20f);
-                        pushDeckHit(sx0, r1Y - 4.0f * uiScale, sx0 + grpW * 0.20f, r1Y + 38.0f * uiScale, HIT_SEG_RESOLUTION, kPresetBySegment[s]);
-                    }
-
-                    float boxY = y + 78.0f * uiScale;
-                    float boxH = 88.0f * uiScale;
-                    drawRoundRect(cX0 + 14.0f * uiScale, boxY, cX1 - 14.0f * uiScale, boxY + boxH, 12.0f * uiScale, sc(rgba(0.08f, 0.14f, 0.34f, 0.95f)));
-
-                    const char* resChip = "1080p FHD • Recommended";
-                    const char* resSub = (mSettings.aspectMode == 1)
-                        ? "Internal 1440x1080 (4:3) target. Optimal balance."
-                        : ((mSettings.aspectMode == 2)
-                            ? "1080p height matched to full screen. Optimal balance."
-                            : "Internal 1920x1080 render target. Optimal balance.");
-                    Color badgeBg = sc(rgba(0.10f, 0.28f, 0.44f, 0.90f));
-                    Color badgeTxt = sc(rgba(0.45f, 0.88f, 1.0f, 1.0f));
-                    Color badgeDot = cHeader;
-
-                    if (mSettings.graphicsPreset == 4) {
-                        resChip = "480p SD • Wii Native";
-                        resSub = (mSettings.aspectMode == 1)
-                            ? "Internal 640x480 (4:3) target. Maximum battery & speed."
-                            : ((mSettings.aspectMode == 2)
-                                ? "480p height matched to full screen. Maximum speed."
-                                : "Internal 854x480 target. Maximum battery & speed.");
-                        badgeBg = sc(rgba(0.14f, 0.24f, 0.40f, 0.90f));
-                        badgeTxt = sc(rgba(0.72f, 0.88f, 1.0f, 1.0f));
-                    } else if (mSettings.graphicsPreset == 0) {
-                        resChip = "720p HD • Power Saver";
-                        resSub = (mSettings.aspectMode == 1)
-                            ? "Internal 960x720 (4:3) target. Cooler battery operation."
-                            : ((mSettings.aspectMode == 2)
-                                ? "720p height matched to full screen. Cooler battery."
-                                : "Internal 1280x720 target. Cooler battery operation.");
-                        badgeBg = sc(rgba(0.10f, 0.34f, 0.22f, 0.90f));
-                        badgeTxt = sc(rgba(0.55f, 0.96f, 0.65f, 1.0f));
-                        badgeDot = sc(rgba(0.290f, 0.871f, 0.502f, 1.0f));
-                    } else if (mSettings.graphicsPreset == 1) {
-                        resChip = "900p HD+ • Performance";
-                        resSub = (mSettings.aspectMode == 1)
-                            ? "Internal 1200x900 (4:3) target. High fluidity."
-                            : ((mSettings.aspectMode == 2)
-                                ? "900p height matched to full screen. High fluidity."
-                                : "Internal 1600x900 target. High fluidity.");
-                        badgeBg = sc(rgba(0.36f, 0.28f, 0.10f, 0.90f));
-                        badgeTxt = sc(rgba(1.0f, 0.88f, 0.42f, 1.0f));
-                        badgeDot = cGold;
-                    } else if (mSettings.graphicsPreset == 3) {
-                        resChip = "Native Display • Ultra Fidelity";
-                        resSub = (mSettings.aspectMode == 1)
-                            ? "Full 4:3 native height pixels. Maximum crispness."
-                            : "Full QHD+ native device pixels. Maximum crispness.";
-                        badgeBg = sc(rgba(0.34f, 0.16f, 0.44f, 0.90f));
-                        badgeTxt = sc(rgba(0.92f, 0.68f, 1.0f, 1.0f));
-                        badgeDot = sc(rgba(0.85f, 0.45f, 0.98f, 1.0f));
-                    }
-
-                    drawStatusChip(cX0 + 24.0f * uiScale, boxY + 12.0f * uiScale, resChip, badgeBg, badgeTxt, badgeDot);
-                    drawText(resSub, cX0 + 24.0f * uiScale, boxY + 54.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    drawText("Scales 3D scene geometry & offscreen EFB framebuffers.", cX0 + 24.0f * uiScale, boxY + 72.0f * uiScale, 0.23f * uiScale, sc(rgba(0.58f, 0.68f, 0.86f, 0.80f)), 0);
-                });
-
-                placeCard(0, 92.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "TEXTURE ENHANCEMENTS", cHeader, false);
-
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("HD UI & HUD (3D All-Stars)", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Crisp upscaled fonts, icons & HUD overlays", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r1Y + 8.0f * uiScale, swW, swH, mSwAnimHdUi);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r1Y, cX1 - 8.0f * uiScale, y + ch - 4.0f * uiScale, HIT_TOGGLE_HD_UI);
-                    (void)cw;
-                });
-
-                placeCard(1, 316.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                    drawSectionTitle(cX0, y, "PERFORMANCE & FPS LIMITER", cGold, true);
-
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("Show FPS Counter", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Display movable & resizable frame rate badge", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r1Y + 8.0f * uiScale, swW, swH, mSwAnimFpsCounter);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r1Y, cX1 - 8.0f * uiScale, r1Y + 44.0f * uiScale, HIT_TOGGLE_FPS_COUNTER);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 80.0f * uiScale, cX1 - 14.0f * uiScale, y + 81.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 84.0f * uiScale;
-                    drawText("Counter Size", cX0 + 14.0f * uiScale, r2Y + 14.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                    char sizePct[24];
-                    snprintf(sizePct, sizeof(sizePct), "%d%%", (int)lroundf(mSettings.fpsScale * 100.0f));
-                    const char* fpsSizeOpts[3] = {"- Smaller", sizePct, "+ Larger"};
-                    float grpW = cw - 28.0f * uiScale;
-                    float szY0 = r2Y + 18.0f * uiScale;
-                    drawSegmentedGroup(cX0 + 14.0f * uiScale, szY0, grpW, 30.0f * uiScale, fpsSizeOpts, 3, 1);
-                    static const int kStepArg[3] = { -1, 0, 1 };
-                    for (int s = 0; s < 3; s++) {
-                        float sx0 = cX0 + 14.0f * uiScale + s * (grpW / 3.0f);
-                        pushDeckHit(sx0, szY0 - 4.0f * uiScale, sx0 + grpW / 3.0f, szY0 + 34.0f * uiScale, HIT_STEP_FPS_SCALE, kStepArg[s]);
-                    }
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 142.0f * uiScale, cX1 - 14.0f * uiScale, y + 143.0f * uiScale, 0.5f, cDivider);
-
-                    float r3Y = y + 148.0f * uiScale;
-                    float b1X0 = cX0 + 14.0f * uiScale;
-                    float b1X1 = b1X0 + (cw - 36.0f * uiScale) * 0.62f;
-                    float b2X0 = b1X1 + 8.0f * uiScale;
-                    float b2X1 = cX1 - 14.0f * uiScale;
-                    drawGlossyBtn(b1X0, r3Y, b1X1, r3Y + 36.0f * uiScale, 14.0f * uiScale,
-                                  rgba(0.32f, 0.78f, 0.99f, 0.85f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                  "Move & Resize Badge", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.32f);
-                    pushDeckHit(b1X0, r3Y, b1X1, r3Y + 36.0f * uiScale, HIT_FPS_EDIT);
-
-                    drawGlossyBtn(b2X0, r3Y, b2X1, r3Y + 36.0f * uiScale, 14.0f * uiScale,
-                                  rgba(0.92f, 0.45f, 0.48f, 0.65f), rgba(0.42f, 0.14f, 0.18f, 0.95f),
-                                  "Reset", rgba(1.0f, 0.78f, 0.78f, 1.0f), 0.32f);
-                    pushDeckHit(b2X0, r3Y, b2X1, r3Y + 36.0f * uiScale, HIT_FPS_RESET);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 196.0f * uiScale, cX1 - 14.0f * uiScale, y + 197.0f * uiScale, 0.5f, cDivider);
-
-                    float r4Y = y + 202.0f * uiScale;
-                    drawText("FPS Limiter (Physics stays 60 Hz)", cX0 + 14.0f * uiScale, r4Y + 18.0f * uiScale, 0.31f * uiScale, cTextPrimary, 0);
-                    int curLimit = std::max(30, std::min(60, mSettings.fpsLimit));
-                    char limitTxt[32];
-                    if (curLimit >= 60) {
-                        snprintf(limitTxt, sizeof(limitTxt), "60 FPS (Full)");
-                    } else if (curLimit == 30) {
-                        snprintf(limitTxt, sizeof(limitTxt), "30 FPS (Saver)");
-                    } else {
-                        snprintf(limitTxt, sizeof(limitTxt), "%d FPS", curLimit);
-                    }
-                    drawText(limitTxt, cX1 - 14.0f * uiScale, r4Y + 18.0f * uiScale, 0.31f * uiScale, cGold, 2);
-
-                    float trackX0 = cX0 + 24.0f * uiScale;
-                    float trackX1 = cX1 - 24.0f * uiScale;
-                    float trackY = r4Y + 46.0f * uiScale;
-                    float frac = (float)(curLimit - 30) / 30.0f;
-                    float knobX = trackX0 + frac * (trackX1 - trackX0);
-
-                    drawRoundRect(trackX0, trackY - 3.5f * uiScale, trackX1, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.10f, 0.16f, 0.36f, 0.95f)));
-                    if (knobX > trackX0 + 1.0f) {
-                        drawRoundRect(trackX0, trackY - 3.5f * uiScale, knobX, trackY + 3.5f * uiScale, 3.5f * uiScale, sc(rgba(0.14f, 0.54f, 0.98f, 1.0f)));
-                    }
-                    static const char* kFpsTicks[7] = {"30", "35", "40", "45", "50", "55", "60"};
-                    for (int s = 0; s < 7; s++) {
-                        float stepFrac = (float)s / 6.0f;
-                        float stepX = trackX0 + stepFrac * (trackX1 - trackX0);
-                        Color dotCol = (stepFrac <= frac + 0.01f) ? sc(rgba(0.68f, 0.94f, 1.0f, 0.98f)) : sc(rgba(0.36f, 0.48f, 0.72f, 0.75f));
-                        drawCircle(stepX, trackY, 3.2f * uiScale, dotCol);
-                        drawText(kFpsTicks[s], stepX, r4Y + 76.0f * uiScale, 0.24f * uiScale, cTextSecondary, 1);
-                    }
-                    drawCircle(knobX, trackY, 11.0f * uiScale, sc(rgba(0.22f, 0.80f, 1.0f, 0.98f)));
-                    drawCircle(knobX, trackY, 6.0f * uiScale, sc(rgba(1.0f, 0.98f, 0.88f, 1.0f)));
-                    drawText("Frame cap skips redundant renders while preserving full speed.", cX0 + 14.0f * uiScale, r4Y + 98.0f * uiScale, 0.23f * uiScale, cTextSecondary, 0);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r4Y + 24.0f * uiScale, cX1 - 8.0f * uiScale, r4Y + 78.0f * uiScale, HIT_SLIDER_FPS_LIMIT, 0, 0, trackX0, trackX1);
-                });
-
-                placeCard(1, 96.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, cCardBorder);
-                    drawSectionTitle(cX0, y, "ENGINE & GRAPHICS PIPELINE", cHeader, false);
-                    drawText("GX-to-GLES3 hardware shader translation runs live on GPU.", cX0 + 16.0f * uiScale, y + 48.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    drawText("Lower resolution or FPS cap to cool device during long play.", cX0 + 16.0f * uiScale, y + 70.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                    (void)cw;
-                });
-            } else if (mPlusEdition && mSettingsTab == 2) {
-                // =====================================================
-                // Tab 2 (Plus): Cosmic Mods, Riivolution, Power-Ups & Warp
-                // =====================================================
-                drawRiivolutionModsCard(1);
-                placeCard(0, 240.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                    drawSectionTitle(cX0, y, "COSMIC CHEATS & MODS", cGold, true);
-
-                    float r1Y = y + 34.0f * uiScale;
-                    drawText("Skip Cutscenes", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Bypass intro & story event cinematics", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r1Y + 8.0f * uiScale, swW, swH, mSwAnimSkipCutscenes);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r1Y, cX1 - 8.0f * uiScale, r1Y + 46.0f * uiScale, HIT_TOGGLE_SKIP_CUTSCENES);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 82.0f * uiScale, cX1 - 14.0f * uiScale, y + 83.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 84.0f * uiScale;
-                    drawText("Infinite Health", cX0 + 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Invulnerable Hero locked at 6 HP max", cX0 + 14.0f * uiScale, r2Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r2Y + 8.0f * uiScale, swW, swH, mSwAnimInfiniteHp);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r2Y, cX1 - 8.0f * uiScale, r2Y + 46.0f * uiScale, HIT_TOGGLE_INF_HP);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 132.0f * uiScale, cX1 - 14.0f * uiScale, y + 133.0f * uiScale, 0.5f, cDivider);
-
-                    float r3Y = y + 134.0f * uiScale;
-                    drawText("Infinite Power-Up Duration", cX0 + 14.0f * uiScale, r3Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Never lose Fire, Bee, Boo or Ice timer", cX0 + 14.0f * uiScale, r3Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r3Y + 8.0f * uiScale, swW, swH, mSwAnimInfinitePowerup);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r3Y, cX1 - 8.0f * uiScale, r3Y + 46.0f * uiScale, HIT_TOGGLE_INF_POWERUP);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 182.0f * uiScale, cX1 - 14.0f * uiScale, y + 183.0f * uiScale, 0.5f, cDivider);
-
-                    float r4Y = y + 184.0f * uiScale;
-                    drawText("Flight Everywhere (Red Star)", cX0 + 14.0f * uiScale, r4Y + 18.0f * uiScale, 0.36f * uiScale, cTextPrimary, 0);
-                    drawText("Soar in any galaxy using Red Star suit", cX0 + 14.0f * uiScale, r4Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawM3Switch(cX1 - swW - 14.0f * uiScale, r4Y + 8.0f * uiScale, swW, swH, mSwAnimFlightEverywhere);
-                    pushDeckHit(cX0 + 8.0f * uiScale, r4Y, cX1 - 8.0f * uiScale, y + ch - 4.0f * uiScale, HIT_TOGGLE_FLIGHT);
-                    (void)cw;
-                });
-
-                placeCard(0, 110.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "PLAYER CHARACTER (MARIO / LUIGI)", cHeader, true);
-                    drawText("Switch hero anytime in solo or co-op multiplayer", cX0 + 14.0f * uiScale, y + 42.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-
-                    float mBtnY = y + 54.0f * uiScale;
-                    float mBtnW = (cw - 36.0f * uiScale) * 0.5f;
-                    bool isLuigi = (mSettings.playerCharacter != 0);
-
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, mBtnY, cX0 + 14.0f * uiScale + mBtnW, mBtnY + 40.0f * uiScale, 14.0f * uiScale,
-                                  !isLuigi ? rgba(1.0f, 0.52f, 0.52f, 0.90f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  !isLuigi ? rgba(0.78f, 0.16f, 0.18f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "MARIO", !isLuigi ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.34f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, mBtnY, cX0 + 14.0f * uiScale + mBtnW, mBtnY + 40.0f * uiScale, HIT_SEG_CHARACTER, 0);
-
-                    drawGlossyBtn(cX1 - 14.0f * uiScale - mBtnW, mBtnY, cX1 - 14.0f * uiScale, mBtnY + 40.0f * uiScale, 14.0f * uiScale,
-                                  isLuigi ? rgba(0.45f, 0.95f, 0.62f, 0.90f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  isLuigi ? rgba(0.12f, 0.56f, 0.24f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "LUIGI", isLuigi ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.34f);
-                    pushDeckHit(cX1 - 14.0f * uiScale - mBtnW, mBtnY, cX1 - 14.0f * uiScale, mBtnY + 40.0f * uiScale, HIT_SEG_CHARACTER, 1);
-                });
-
-                placeCard(1, 174.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "LIVE POWER-UP MORPH", cHeader, true);
-                    drawText("Tap any form to transform Mario/Luigi instantly", cX0 + 14.0f * uiScale, y + 40.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-
-                    int curMode = port_get_current_powerup();
-                    struct PowerupItem { const char* label; int type; int playerMode; };
-                    static const PowerupItem kPowerupGrid[3][3] = {
-                        { {"Normal", 0, 0}, {"Fire", 5, 2}, {"Ice", 4, 3} },
-                        { {"Bee", 2, 4}, {"Flying", 6, 7}, {"Rainbow", 7, 1} },
-                        { {"Boo", 3, 6}, {"Spring", 1, 5}, {"+Life 6HP", 10, -1} }
-                    };
-
-                    float pStartX = cX0 + 14.0f * uiScale;
-                    float pillW = (cw - 28.0f * uiScale - 12.0f * uiScale) / 3.0f;
-                    float pillH = 34.0f * uiScale;
-                    float pillGapY = 6.0f * uiScale;
-
-                    for (int r = 0; r < 3; r++) {
-                        for (int c = 0; c < 3; c++) {
-                            const auto& item = kPowerupGrid[r][c];
-                            float px0 = pStartX + c * (pillW + 6.0f * uiScale);
-                            float px1 = px0 + pillW;
-                            float py0 = y + 50.0f * uiScale + r * (pillH + pillGapY);
-                            float py1 = py0 + pillH;
-                            bool isActive = (item.playerMode >= 0 && curMode == item.playerMode);
-                            Color rim = isActive ? rgba(1.0f, 0.86f, 0.32f, 0.98f) : rgba(0.32f, 0.56f, 0.88f, 0.50f);
-                            Color fill = isActive ? rgba(0.08f, 0.42f, 0.92f, 1.0f) : rgba(0.09f, 0.15f, 0.34f, 0.92f);
-                            drawGlossyBtn(px0, py0, px1, py1, 10.0f * uiScale, rim, fill, item.label, isActive ? rgba(1.0f, 0.98f, 0.80f, 1.0f) : rgba(0.84f, 0.90f, 1.0f, 0.92f), 0.30f);
-                            pushDeckHit(px0, py0, px1, py1, HIT_POWERUP_MORPH, item.type);
+                    bool spinOk = (port_is_spin_unlocked() != 0);
+                    drawRowAction(y2 + 1 * rowH, true, "Early Spin", "Unlock Spin and Launch Stars early",
+                                  spinOk ? "Unlocked" : "Unlock", !spinOk, HIT_UNLOCK_SPIN, 0, 118.0f);
+                    drawRowAction(y2 + 2 * rowH, true, "Galaxy Warp", "Jump directly to any galaxy and star",
+                                  "Open", true, HIT_OPEN_WARP, 0, 110.0f);
+                    {
+                        float ry = y2 + 3 * rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        drawText("Power-Up Morph", colX0 + padX, ry + 24.0f * uiScale, 0.35f * uiScale, cInk, 0);
+                        int curMode = port_get_current_powerup();
+                        struct PItem { const char* lbl; int type; int mode; };
+                        static const PItem kP[9] = {
+                            {"Normal", 0, 0}, {"Fire", 5, 2}, {"Ice", 4, 3},
+                            {"Bee", 2, 4}, {"Flying", 6, 7}, {"Rainbow", 7, 1},
+                            {"Boo", 3, 6}, {"Spring", 1, 5}, {"6 HP", 10, -1}
+                        };
+                        float gapX = 6.0f * uiScale, gapY = 6.0f * uiScale;
+                        float totalW = colW - padX * 2.0f;
+                        float pW = (totalW - 4.0f * gapX) / 5.0f;
+                        float pH = 29.0f * uiScale;
+                        for (int i = 0; i < 9; i++) {
+                            int r = i / 5, c = i % 5;
+                            float px0 = colX0 + padX + c * (pW + gapX);
+                            float py0 = ry + 34.0f * uiScale + r * (pH + gapY);
+                            bool act = (kP[i].mode >= 0 && curMode == kP[i].mode);
+                            drawPillLabelBtn(px0, py0, px0 + pW, py0 + pH, kP[i].lbl, act,
+                                             act ? cBlue : cRimBlue, act ? cBlue : rgba(0.95f, 0.98f, 1.0f, 1.0f),
+                                             act ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1.0f), 0.29f);
+                            pushDeckHit(px0, py0, px0 + pW, py0 + pH, HIT_POWERUP_MORPH, kP[i].type);
                         }
                     }
-                });
 
-                placeCard(1, 144.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                    drawSectionTitle(cX0, y, "WARP OBSERVATORY & ABILITIES", cGold, true);
+                    drawRiivolutionGroup();
+                } else if (mPlusEdition && mSettingsTab == 3) {
+                    // ---------- Netplay (Plus) ----------
+                    bool isConn = (port_net_is_connected() != 0);
+                    int netRole = port_net_get_role();
+                    int netMode = port_net_get_mode();
+                    int ping = port_net_get_ping_ms();
+                    const char* peerIp = port_net_get_peer_ip();
+                    const char* localIp = port_net_get_local_ip();
 
-                    float btnW = 104.0f * uiScale;
-                    float btnH = 34.0f * uiScale;
-                    float r1Y = y + 36.0f * uiScale;
-                    drawText("Galaxy Warp Menu", cX0 + 14.0f * uiScale, r1Y + 18.0f * uiScale, 0.35f * uiScale, cTextPrimary, 0);
-                    drawText("Teleport to any galaxy & scenario star", cX0 + 14.0f * uiScale, r1Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawGlossyBtn(cX1 - btnW - 14.0f * uiScale, r1Y + 5.0f * uiScale, cX1 - 14.0f * uiScale, r1Y + 5.0f * uiScale + btnH, 14.0f * uiScale,
-                                  rgba(1.0f, 0.86f, 0.32f, 0.95f), rgba(0.14f, 0.42f, 0.90f, 0.98f),
-                                  "Open Warp", rgba(1.0f, 0.98f, 0.84f, 1.0f), 0.31f);
-                    pushDeckHit(cX1 - btnW - 14.0f * uiScale, r1Y + 2.0f * uiScale, cX1 - 14.0f * uiScale, r1Y + 8.0f * uiScale + btnH, HIT_OPEN_WARP);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 86.0f * uiScale, cX1 - 14.0f * uiScale, y + 87.0f * uiScale, 0.5f, cDivider);
-
-                    float r2Y = y + 90.0f * uiScale;
-                    drawText("Early Spin Ability", cX0 + 14.0f * uiScale, r2Y + 18.0f * uiScale, 0.35f * uiScale, cTextPrimary, 0);
-                    drawText("Unlock Spin & Launch Stars early", cX0 + 14.0f * uiScale, r2Y + 34.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    bool isSpinUnlocked = (port_is_spin_unlocked() != 0);
-                    Color sRim = isSpinUnlocked ? rgba(0.45f, 0.95f, 0.65f, 0.90f) : rgba(0.32f, 0.78f, 0.99f, 0.85f);
-                    Color sBg = isSpinUnlocked ? rgba(0.12f, 0.52f, 0.28f, 0.98f) : rgba(0.06f, 0.38f, 0.86f, 0.98f);
-                    drawGlossyBtn(cX1 - btnW - 14.0f * uiScale, r2Y + 5.0f * uiScale, cX1 - 14.0f * uiScale, r2Y + 5.0f * uiScale + btnH, 14.0f * uiScale,
-                                  sRim, sBg, isSpinUnlocked ? "Unlocked" : "Unlock Spin", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                    pushDeckHit(cX1 - btnW - 14.0f * uiScale, r2Y + 2.0f * uiScale, cX1 - 14.0f * uiScale, r2Y + 8.0f * uiScale + btnH, HIT_UNLOCK_SPIN);
-                    (void)cw;
-                });
-            } else if (mPlusEdition && mSettingsTab == 3) {
-                // =====================================================
-                // Tab 3 (Plus): Netplay (Wi-Fi LAN & Online Multiplayer)
-                // =====================================================
-                bool isConn = (port_net_is_connected() != 0);
-                int netRole = port_net_get_role();
-                int netMode = port_net_get_mode();
-                int ping = port_net_get_ping_ms();
-                const char* peerIp = port_net_get_peer_ip();
-                const char* localIp = port_net_get_local_ip();
-
-                placeCard(0, 114.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, isConn ? sc(rgba(0.35f, 0.92f, 0.56f, 0.65f)) : cCardBorder);
-                    drawSectionTitle(cX0, y, "MULTIPLAYER STATUS", isConn ? sc(rgba(0.35f, 0.92f, 0.56f, 1.0f)) : cHeader, true);
-
-                    if (isConn) {
-                        char statusBuf[64];
-                        snprintf(statusBuf, sizeof(statusBuf), "Connected (%s)", (netRole == 1) ? "Host" : "Client");
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, statusBuf,
-                                       sc(rgba(0.12f, 0.36f, 0.22f, 0.90f)), sc(rgba(0.55f, 0.98f, 0.65f, 1.0f)), sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)));
-                        char pingBuf[32];
-                        snprintf(pingBuf, sizeof(pingBuf), "%d ms", ping);
-                        drawStatusChip(cX0 + 178.0f * uiScale, y + 36.0f * uiScale, pingBuf,
-                                       sc(rgba(0.14f, 0.26f, 0.42f, 0.90f)), sc(rgba(0.65f, 0.88f, 1.0f, 1.0f)), cHeader);
-
-                        char peerBuf[64];
-                        snprintf(peerBuf, sizeof(peerBuf), "Peer: %s", (peerIp && *peerIp) ? peerIp : "Unknown");
-                        drawText(peerBuf, cX0 + 14.0f * uiScale, y + 84.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-
-                        float dcBtnY = y + 70.0f * uiScale;
-                        drawGlossyBtn(cX1 - 112.0f * uiScale, dcBtnY, cX1 - 14.0f * uiScale, dcBtnY + 32.0f * uiScale, 13.0f * uiScale,
-                                      rgba(0.95f, 0.48f, 0.48f, 0.85f), rgba(0.62f, 0.15f, 0.18f, 0.96f),
-                                      "DISCONNECT", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.27f);
-                        pushDeckHit(cX1 - 112.0f * uiScale, dcBtnY, cX1 - 14.0f * uiScale, dcBtnY + 32.0f * uiScale, HIT_NET_DISCONNECT);
-                    } else if (netRole == 1) {
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Hosting • Port 24601",
-                                       sc(rgba(0.38f, 0.28f, 0.08f, 0.95f)), sc(rgba(1.0f, 0.90f, 0.42f, 1.0f)), cGold);
-                        char localBuf[64];
-                        snprintf(localBuf, sizeof(localBuf), "Local IP: %s (Beacon active)", (localIp && *localIp) ? localIp : "127.0.0.1");
-                        drawText(localBuf, cX0 + 14.0f * uiScale, y + 84.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-
-                        float stopBtnY = y + 70.0f * uiScale;
-                        drawGlossyBtn(cX1 - 96.0f * uiScale, stopBtnY, cX1 - 14.0f * uiScale, stopBtnY + 32.0f * uiScale, 13.0f * uiScale,
-                                      rgba(0.95f, 0.48f, 0.48f, 0.85f), rgba(0.62f, 0.15f, 0.18f, 0.96f),
-                                      "STOP", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.28f);
-                        pushDeckHit(cX1 - 96.0f * uiScale, stopBtnY, cX1 - 14.0f * uiScale, stopBtnY + 32.0f * uiScale, HIT_NET_DISCONNECT);
+                    float y = beginGroup("Multiplayer Session", 3 * rowH);
+                    char stTxt[80];
+                    if (isConn) snprintf(stTxt, sizeof(stTxt), "Connected (%s) - %d ms - %s", netRole == 1 ? "Host" : "Client", ping, (peerIp && *peerIp) ? peerIp : "Peer");
+                    else if (netRole == 1) snprintf(stTxt, sizeof(stTxt), "Hosting on %s:24601", (localIp && *localIp) ? localIp : "127.0.0.1");
+                    else snprintf(stTxt, sizeof(stTxt), "Local IP: %s", (localIp && *localIp) ? localIp : "127.0.0.1");
+                    if (isConn || netRole == 1) {
+                        drawRowAction(y, false, isConn ? "Online" : "Hosting Room", stTxt, isConn ? "Disconnect" : "Stop", false, HIT_NET_DISCONNECT, 0, 128.0f);
                     } else {
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Offline / Ready",
-                                       sc(rgba(0.14f, 0.20f, 0.36f, 0.90f)), sc(rgba(0.75f, 0.82f, 0.95f, 1.0f)), rgba(0.55f, 0.65f, 0.85f, 1.0f * oa));
-                        char localBuf[64];
-                        snprintf(localBuf, sizeof(localBuf), "Local IP: %s", (localIp && *localIp) ? localIp : "127.0.0.1");
-                        drawText(localBuf, cX0 + 14.0f * uiScale, y + 76.0f * uiScale, 0.26f * uiScale, cTextSecondary, 0);
-                        drawText("Host a room or join a friend on Wi-Fi or Hotspot.", cX0 + 14.0f * uiScale, y + 96.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
+                        drawRowAction(y, false, "Offline / Ready", stTxt, "Host Room", true, HIT_NET_HOST_TOGGLE, 0, 128.0f);
                     }
-                    (void)cw;
-                });
+                    static const char* kModes[2] = { "Co-op", "Co-Star" };
+                    int modeMap[2] = { 1, 2 };
+                    drawRowSeg(y + 1 * rowH, true, "Mode", 200.0f * uiScale, kModes, 2, (netMode == 2) ? 1 : 0, HIT_SEG_NET_MODE, modeMap);
+                    static const char* kHeroes[2] = { "Mario", "Luigi" };
+                    drawRowSeg(y + 2 * rowH, true, "Hero", 180.0f * uiScale, kHeroes, 2, (mSettings.playerCharacter != 0) ? 1 : 0, HIT_SEG_CHARACTER);
 
-                placeCard(0, 136.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "GAMEPLAY MODE & HERO", cHeader, false);
-
-                    float mBtnY = y + 34.0f * uiScale;
-                    float mBtnW = (cw - 36.0f * uiScale) * 0.5f;
-                    bool isCoop = (netMode == 1);
-                    bool isCostar = (netMode == 2);
-
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, mBtnY, cX0 + 14.0f * uiScale + mBtnW, mBtnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  isCoop ? rgba(0.32f, 0.78f, 0.99f, 0.92f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  isCoop ? rgba(0.06f, 0.38f, 0.86f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "Mario & Luigi Co-op", isCoop ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.28f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, mBtnY, cX0 + 14.0f * uiScale + mBtnW, mBtnY + 36.0f * uiScale, HIT_SEG_NET_MODE, 1);
-
-                    drawGlossyBtn(cX1 - 14.0f * uiScale - mBtnW, mBtnY, cX1 - 14.0f * uiScale, mBtnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  isCostar ? rgba(0.78f, 0.52f, 1.0f, 0.92f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  isCostar ? rgba(0.42f, 0.20f, 0.74f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "Co-Star Assist Mode", isCostar ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.28f);
-                    pushDeckHit(cX1 - 14.0f * uiScale - mBtnW, mBtnY, cX1 - 14.0f * uiScale, mBtnY + 36.0f * uiScale, HIT_SEG_NET_MODE, 2);
-
-                    drawRoundRect(cX0 + 14.0f * uiScale, y + 78.0f * uiScale, cX1 - 14.0f * uiScale, y + 79.0f * uiScale, 0.5f, cDivider);
-
-                    float cBtnY = y + 86.0f * uiScale;
-                    bool isLuigi = (mSettings.playerCharacter != 0);
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, cBtnY, cX0 + 14.0f * uiScale + mBtnW, cBtnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  !isLuigi ? rgba(1.0f, 0.52f, 0.52f, 0.90f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  !isLuigi ? rgba(0.78f, 0.16f, 0.18f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "MARIO (Host)", !isLuigi ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.29f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, cBtnY, cX0 + 14.0f * uiScale + mBtnW, cBtnY + 36.0f * uiScale, HIT_SEG_CHARACTER, 0);
-
-                    drawGlossyBtn(cX1 - 14.0f * uiScale - mBtnW, cBtnY, cX1 - 14.0f * uiScale, cBtnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  isLuigi ? rgba(0.45f, 0.95f, 0.62f, 0.90f) : rgba(0.32f, 0.45f, 0.72f, 0.45f),
-                                  isLuigi ? rgba(0.12f, 0.56f, 0.24f, 0.98f) : rgba(0.09f, 0.14f, 0.32f, 0.92f),
-                                  "LUIGI (Joiner)", isLuigi ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.72f, 0.80f, 0.94f, 0.85f), 0.29f);
-                    pushDeckHit(cX1 - 14.0f * uiScale - mBtnW, cBtnY, cX1 - 14.0f * uiScale, cBtnY + 36.0f * uiScale, HIT_SEG_CHARACTER, 1);
-                });
-
-                placeCard(0, 104.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                    drawSectionTitle(cX0, y, "HOST A GAME ROOM", cGold, true);
-                    drawText("Broadcasts room on Wi-Fi / Hotspot (UDP 24601)", cX0 + 14.0f * uiScale, y + 44.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    float hBtnY = y + 56.0f * uiScale;
-                    bool hosting = (netRole == 1);
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, hBtnY, cX1 - 14.0f * uiScale, hBtnY + 36.0f * uiScale, 14.0f * uiScale,
-                                  hosting ? rgba(0.95f, 0.48f, 0.48f, 0.85f) : rgba(0.32f, 0.78f, 0.99f, 0.90f),
-                                  hosting ? rgba(0.55f, 0.16f, 0.18f, 0.96f) : rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                  hosting ? "STOP HOSTING ROOM" : "START HOSTING ROOM (PORT 24601)", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, hBtnY, cX1 - 14.0f * uiScale, hBtnY + 36.0f * uiScale, HIT_NET_HOST_TOGGLE);
-                    (void)cw;
-                });
-
-                placeCard(1, 196.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "DISCOVERED LAN ROOMS", cHeader, false);
-
-                    float rBtnW = 78.0f * uiScale;
-                    float rBtnH = 26.0f * uiScale;
-                    float rBtnX1 = cX1 - 14.0f * uiScale;
-                    float rBtnX0 = rBtnX1 - rBtnW;
-                    float rBtnY0 = y + 8.0f * uiScale;
-                    drawGlossyBtn(rBtnX0, rBtnY0, rBtnX1, rBtnY0 + rBtnH, 11.0f * uiScale,
-                                  rgba(0.35f, 0.78f, 0.98f, 0.75f), rgba(0.14f, 0.28f, 0.56f, 0.96f),
-                                  "RELOAD", rgba(0.88f, 0.95f, 1.0f, 1.0f), 0.26f);
-                    pushDeckHit(rBtnX0, rBtnY0, rBtnX1, rBtnY0 + rBtnH, HIT_NET_REFRESH);
-
-                    PortLanHostInfo hosts[3];
-                    int numHosts = port_net_get_lan_hosts(hosts, 3);
+                    PortLanHostInfo hosts[4];
+                    int numHosts = port_net_get_lan_hosts(hosts, 4);
+                    int rCount = 2 + std::max(1, numHosts);
+                    float y2 = beginGroup("Local Rooms", rCount * rowH);
+                    drawRowAction(y2, false, "LAN Discovery", "Find rooms on the same Wi-Fi or Hotspot", "Refresh", false, HIT_NET_REFRESH, 0, 110.0f);
                     if (numHosts == 0) {
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 40.0f * uiScale, "Searching LAN for active rooms...",
-                                       sc(rgba(0.14f, 0.20f, 0.36f, 0.90f)), sc(rgba(0.75f, 0.82f, 0.95f, 1.0f)), cHeader);
-                        drawText("Both devices must be on the same Wi-Fi or Hotspot.", cX0 + 14.0f * uiScale, y + 82.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                        drawText("Host must tap 'Start Hosting Room' on the left.", cX0 + 14.0f * uiScale, y + 102.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
+                        float ry = y2 + rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        drawText("Searching for rooms...", colX0 + padX, ry + rowH * 0.5f + 5.5f * uiScale, 0.35f * uiScale, cMuted, 0);
                     } else {
-                        for (int hIdx = 0; hIdx < numHosts; hIdx++) {
-                            float rowY = y + 40.0f * uiScale + hIdx * 48.0f * uiScale;
-                            drawRoundRect(cX0 + 14.0f * uiScale, rowY, cX1 - 14.0f * uiScale, rowY + 42.0f * uiScale, 12.0f * uiScale, sc(rgba(0.08f, 0.15f, 0.36f, 0.96f)));
-                            drawText(hosts[hIdx].name, cX0 + 24.0f * uiScale, rowY + 18.0f * uiScale, 0.30f * uiScale, cTextPrimary, 0);
-                            char infoStr[64];
-                            snprintf(infoStr, sizeof(infoStr), "%s:%d • %s", hosts[hIdx].ip, hosts[hIdx].port, (hosts[hIdx].mode == 1) ? "Co-op" : "Co-Star");
-                            drawText(infoStr, cX0 + 24.0f * uiScale, rowY + 34.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-
-                            float jBtnX1 = cX1 - 22.0f * uiScale;
-                            float jBtnX0 = jBtnX1 - 72.0f * uiScale;
-                            float jBtnY = rowY + 7.0f * uiScale;
-                            drawGlossyBtn(jBtnX0, jBtnY, jBtnX1, jBtnY + 28.0f * uiScale, 11.0f * uiScale,
-                                          rgba(0.45f, 0.95f, 0.65f, 0.90f), rgba(0.12f, 0.52f, 0.28f, 0.96f),
-                                          "JOIN", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.28f);
-                            pushDeckHit(jBtnX0, jBtnY, jBtnX1, jBtnY + 28.0f * uiScale, HIT_NET_JOIN_HOST, hIdx);
+                        for (int hi = 0; hi < numHosts; hi++) {
+                            char hSub[64];
+                            snprintf(hSub, sizeof(hSub), "%s:%d - %s", hosts[hi].ip, hosts[hi].port, hosts[hi].mode == 1 ? "Co-op" : "Co-Star");
+                            drawRowAction(y2 + (1 + hi) * rowH, true, hosts[hi].name, hSub, "Join", true, HIT_NET_JOIN_HOST, hi, 92.0f);
                         }
                     }
-                    (void)cw;
-                });
-
-                placeCard(1, 112.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                    drawSectionTitle(cX0, y, "DIRECT IP CONNECT (HOTSPOT)", cHeader, false);
-                    drawText("Connect directly to Hotspot gateway host", cX0 + 14.0f * uiScale, y + 44.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    float cBtnY = y + 58.0f * uiScale;
-                    drawGlossyBtn(cX0 + 14.0f * uiScale, cBtnY, cX1 - 14.0f * uiScale, cBtnY + 38.0f * uiScale, 14.0f * uiScale,
-                                  rgba(0.32f, 0.78f, 0.99f, 0.75f), rgba(0.14f, 0.30f, 0.62f, 0.96f),
-                                  "CONNECT TO GATEWAY (192.168.43.1)", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.29f);
-                    pushDeckHit(cX0 + 14.0f * uiScale, cBtnY, cX1 - 14.0f * uiScale, cBtnY + 38.0f * uiScale, HIT_NET_DIRECT_CONNECT);
-                    (void)cw;
-                });
-
-                placeCard(1, 86.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, cCardBorderGold);
-                    drawStatusChip(cX0 + 16.0f * uiScale, y + 14.0f * uiScale, "Galaxy Netplay Core v1.0",
-                                   sc(rgba(0.38f, 0.28f, 0.08f, 0.95f)), sc(rgba(1.0f, 0.90f, 0.42f, 1.0f)), cGold);
-                    drawText("Ultra-low latency UDP protocol • Auto LAN discovery", cX0 + 16.0f * uiScale, y + 54.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                    drawText("Both heroes enjoy synchronized 60 FPS cosmic gameplay.", cX0 + 16.0f * uiScale, y + 70.0f * uiScale, 0.24f * uiScale, sc(rgba(0.60f, 0.72f, 0.90f, 0.85f)), 0);
-                    (void)cw;
-                });
-            } else {
-                // =====================================================
-                // System Tab: Plus (Tab 4) & Vanilla (Tab 2)
-                // =====================================================
-                auto drawVersionCard = [&](int col) {
-                    placeCard(col, 134.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, mPlusEdition ? cCardBorderGold : cCardBorder);
-                        drawStatusChip(cX0 + 16.0f * uiScale, y + 14.0f * uiScale,
-                                       mPlusEdition ? "GalaxyMobile+ v0.7.8" : "GalaxyMobile v0.7.8",
-                                       mPlusEdition ? sc(rgba(0.38f, 0.28f, 0.08f, 0.95f)) : sc(rgba(0.10f, 0.28f, 0.46f, 0.92f)),
-                                       mPlusEdition ? sc(rgba(1.0f, 0.90f, 0.42f, 1.0f)) : sc(rgba(0.45f, 0.88f, 1.0f, 1.0f)),
-                                       mPlusEdition ? cGold : cHeader);
-                        drawText(mPlusEdition ? "All-Star Edition • Native ARM64 • GLES3 / Vulkan"
-                                              : "Vanilla Edition • Native ARM64 • GLES3 / Vulkan",
-                                 cX0 + 16.0f * uiScale, y + 52.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                        drawText(mPlusEdition ? "Mods, Power-Ups, Warp & Netplay run live in-engine."
-                                              : "Tuned for Android 11+ Snapdragon & Dimensity devices.",
-                                 cX0 + 16.0f * uiScale, y + 69.0f * uiScale, 0.23f * uiScale, sc(rgba(0.60f, 0.72f, 0.90f, 0.85f)), 0);
-                        float btnY = y + 84.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, 14.0f * uiScale,
-                                      mPlusEdition ? rgba(1.0f, 0.86f, 0.30f, 0.92f) : rgba(0.32f, 0.78f, 0.99f, 0.88f),
-                                      mPlusEdition ? rgba(0.76f, 0.48f, 0.04f, 0.98f) : rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                      "CHECK FOR UPDATES",
-                                      mPlusEdition ? rgba(1.0f, 0.99f, 0.90f, 1.0f) : rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                        pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, HIT_CHECK_UPDATES);
-                        (void)cw;
-                    });
-                };
-
-                if (!mPlusEdition) {
-                    placeCard(0, 130.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                        drawSectionTitle(cX0, y, "GAME STORAGE & DUMP SETUP", cHeader, true);
-                        bool hasData = mCachedHasData;
-                        if (hasData) {
-                            drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Ready (/sdcard/GalaxyData)", sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)), sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)), sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)));
-                        } else {
-                            drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Missing - Setup Required", sc(rgba(0.36f, 0.28f, 0.10f, 0.90f)), sc(rgba(1.0f, 0.88f, 0.42f, 1.0f)), cGold);
-                        }
-                        drawText("Select .rvz, .wbfs, .iso or .zip to install or re-cook.", cX0 + 14.0f * uiScale, y + 74.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                        float btnY = y + 84.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, 14.0f * uiScale,
-                                      rgba(0.32f, 0.78f, 0.99f, 0.85f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                      "OPEN GAME INSTALLER & COOKER", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                        pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, HIT_OPEN_INSTALLER);
-                        (void)cw;
-                    });
-
-                    placeCard(0, 130.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                        drawSectionTitle(cX0, y, "GALAXYMOBILE+ ALL-STAR EDITION", cGold, true);
-                        bool plusInstalled = mCachedPlusInstalled;
-                        if (plusInstalled) {
-                            drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Installed on Device", sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)), sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)), sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)));
-                        } else {
-                            drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale, "Bundled APK Ready (v0.7.8)", sc(rgba(0.36f, 0.28f, 0.10f, 0.90f)), sc(rgba(1.0f, 0.88f, 0.42f, 1.0f)), cGold);
-                        }
-                        drawText("Includes Cheats, Netplay Co-op, Power-Ups & Galaxy Warp.", cX0 + 14.0f * uiScale, y + 74.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                        float btnY = y + 84.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, 14.0f * uiScale,
-                                      plusInstalled ? rgba(0.45f, 0.95f, 0.65f, 0.90f) : rgba(0.82f, 0.58f, 1.0f, 0.90f),
-                                      plusInstalled ? rgba(0.12f, 0.52f, 0.28f, 0.98f) : rgba(0.40f, 0.20f, 0.72f, 0.98f),
-                                      plusInstalled ? "OPEN GALAXYMOBILE+" : "INSTALL GALAXYMOBILE+", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.32f);
-                        pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, HIT_INSTALL_PLUS);
-                        (void)cw;
-                    });
-
-                    drawRiivolutionModsCard(1);
-                    placeCard(0, 92.0f * uiScale, drawHapticsCard);
-                    placeCard(1, 102.0f * uiScale, drawLangSliderCard);
-                    drawVersionCard(1);
-                    drawDonateAndLogCards(1);
+                    drawRowAction(y2 + (1 + std::max(1, numHosts)) * rowH, true, "Hotspot Gateway", "Connect directly to 192.168.43.1", "Connect", false, HIT_NET_DIRECT_CONNECT, 0, 110.0f);
                 } else {
-                    drawRiivolutionModsCard(0);
-                    placeCard(0, 126.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                        drawSectionTitle(cX0, y, "GAME STORAGE & SETUP COOKER", cHeader, true);
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 36.0f * uiScale,
-                                       mCachedHasData ? "Ready (/sdcard/GalaxyData)" : "Missing - Setup Required",
-                                       mCachedHasData ? sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)) : sc(rgba(0.36f, 0.28f, 0.10f, 0.90f)),
-                                       mCachedHasData ? sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)) : sc(rgba(1.0f, 0.88f, 0.42f, 1.0f)),
-                                       mCachedHasData ? sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)) : cGold);
-                        float btnY = y + 78.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, 14.0f * uiScale,
-                                      rgba(0.32f, 0.78f, 0.99f, 0.85f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                      "OPEN GAME INSTALLER & COOKER", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                        pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX1 - 14.0f * uiScale, btnY + 36.0f * uiScale, HIT_OPEN_INSTALLER);
-                        (void)cw;
-                    });
-                    placeCard(0, 92.0f * uiScale, drawHapticsCard);
-                    placeCard(1, 102.0f * uiScale, drawLangSliderCard);
-                    drawVersionCard(0);
-                    drawDonateAndLogCards(1);
+                    // ---------- System (Both Editions) ----------
+                    int dataRows = mPlusEdition ? 1 : 2;
+                    float y = beginGroup("Game Data", dataRows * rowH);
+                    drawRowAction(y, false, "Game Setup",
+                                  mCachedHasData ? "Ready (/sdcard/GalaxyData)" : "Missing - setup required",
+                                  "Open", !mCachedHasData, HIT_OPEN_INSTALLER, 0, 110.0f);
+                    if (!mPlusEdition) {
+                        drawRowAction(y + rowH, true, "GalaxyMobile+",
+                                      mCachedPlusInstalled ? "Installed on device" : "Cheats, Warp, Netplay & Power-Ups",
+                                      mCachedPlusInstalled ? "Open" : "Install", true, HIT_INSTALL_PLUS, 0, 110.0f);
+                    }
+
+                    if (!mPlusEdition) {
+                        drawRiivolutionGroup();
+                    }
+
+                    float y2 = beginGroup("Language & Save", 2 * rowH);
+                    static const char* kLangNames[7] = { "English", "Espanol", "Francais", "Deutsch", "Italiano", "Nederlands", "Japanese" };
+                    int curLang = std::max(0, std::min(6, mSettings.languageIndex));
+                    drawRowSlider(y2, false, "Game Language", kLangNames[curLang], (float)curLang / 6.0f, 7, HIT_SLIDER_LANGUAGE);
+                    drawRowDualAction(y2 + rowH, true, mCachedHasSave ? "Save Data (Active)" : "Save Data (None)",
+                                      "Export", false, HIT_EXPORT_SAVE, "Import", HIT_IMPORT_SAVE);
+
+                    float y3 = beginGroup("About & Support", 3 * rowH);
+                    drawRowAction(y3 + 0 * rowH, false, mPlusEdition ? "GalaxyMobile+ v0.7.8" : "GalaxyMobile v0.7.8",
+                                  "Check GitHub for the latest release", "Updates", true, HIT_CHECK_UPDATES, 0, 116.0f);
+                    drawRowAction(y3 + 1 * rowH, true, "Support Development", "Donate on Ko-fi", "Ko-fi", false, HIT_DONATE, 0, 100.0f);
+                    drawRowAction(y3 + 2 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
                 }
-            }
             } else {
+                // ---------- Integrated Game Setup (1) & Mod Studio (2) ----------
                 bool isBusy = (strcmp(cookSt.state, "running") == 0 || strcmp(cookSt.state, "inspecting") == 0);
                 bool isOptions = (strcmp(cookSt.state, "options") == 0);
                 bool isDone = (strcmp(cookSt.state, "done") == 0);
                 bool isErr = (strcmp(cookSt.state, "error") == 0);
 
                 if (!cookSt.storageGranted) {
-                    placeCard(0, 126.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, cCardBorderGold);
-                        drawSectionTitle(cX0, y, "STORAGE ACCESS REQUIRED", cGold, true);
-                        drawText("Allow 'All files access' so GalaxyMobile can read your", cX0 + 14.0f * uiScale, y + 40.0f * uiScale, 0.25f * uiScale, cTextPrimary, 0);
-                        drawText("game disc, Riivolution mods, and save to /sdcard/GalaxyData.", cX0 + 14.0f * uiScale, y + 57.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-                        float bY = y + 74.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, bY, cX1 - 14.0f * uiScale, bY + 38.0f * uiScale, 14.0f * uiScale,
-                                      rgba(1.0f, 0.86f, 0.30f, 0.95f), rgba(0.76f, 0.48f, 0.04f, 0.98f),
-                                      "ALLOW STORAGE ACCESS", rgba(1.0f, 0.99f, 0.90f, 1.0f), 0.32f);
-                        pushDeckHit(cX0 + 14.0f * uiScale, bY, cX1 - 14.0f * uiScale, bY + 38.0f * uiScale, HIT_INST_GRANT_STORAGE);
-                        (void)cw;
-                    });
+                    float ys = beginGroup("Permission Required", rowH);
+                    drawRowAction(ys, false, "All Files Access", "Needed to read discs/mods and write /sdcard/GalaxyData",
+                                  "Allow", true, HIT_INST_GRANT_STORAGE, 0, 110.0f);
                 }
 
                 PortCookerCandidate allCand[16];
@@ -4341,98 +3861,38 @@ void UIOverlay::render(int screenW, int screenH) {
                 }
 
                 if (mInstallerMode == 1) {
-                    // =====================================================
-                    // Observatory Game Setup & Disc Cooker
-                    // =====================================================
-                    float candRowH = 34.0f * uiScale;
-                    float srcCardH = (176.0f + (filteredCount > 0 ? (26.0f + filteredCount * candRowH) : 0.0f)) * uiScale;
-                    placeCard(0, srcCardH, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorder);
-                        drawSectionTitle(cX0, y, "GAME DATA SOURCE (PC-LESS)", cHeader, true);
-                        bool hasSrc = (cookSt.sourcePath[0] != 0 && strcmp(cookSt.mode, "mod") != 0);
-                        drawStatusChip(cX0 + 14.0f * uiScale, y + 34.0f * uiScale,
-                                       hasSrc ? (cookSt.sourceLabel[0] ? cookSt.sourceLabel : "Selected Source") : "No Disc or Folder Selected",
-                                       hasSrc ? sc(rgba(0.10f, 0.34f, 0.22f, 0.90f)) : sc(rgba(0.24f, 0.20f, 0.12f, 0.90f)),
-                                       hasSrc ? sc(rgba(0.55f, 0.96f, 0.65f, 1.0f)) : cGold,
-                                       hasSrc ? sc(rgba(0.290f, 0.871f, 0.502f, 1.0f)) : cGold);
+                    int sRows = 2 + filteredCount;
+                    float y = beginGroup("Game Source", sRows * rowH);
+                    bool hasSrc = (cookSt.sourcePath[0] != 0 && strcmp(cookSt.mode, "mod") != 0);
+                    char sSub[160];
+                    snprintf(sSub, sizeof(sSub), "%.48s", hasSrc ? (cookSt.sourceLabel[0] ? cookSt.sourceLabel : "Selected source") : "No .rvz, .wbfs, .iso or folder selected");
+                    drawRowDualAction(y, false, "Choose Disc or Folder", "Pick File", true, isBusy ? HIT_NONE : HIT_INST_PICK_FILE,
+                                      "Pick Folder", isBusy ? HIT_NONE : HIT_INST_PICK_FOLDER);
+                    drawRowAction(y + rowH, true, "Auto-Detect", sSub, "Scan", false, isBusy ? HIT_NONE : HIT_INST_SCAN, 0, 100.0f);
+                    for (int k = 0; k < filteredCount; k++) {
+                        int idx = filteredIdx[k];
+                        bool sel = (strcmp(cookSt.sourcePath, allCand[idx].path) == 0);
+                        char lbl[64];
+                        snprintf(lbl, sizeof(lbl), "%.34s", allCand[idx].label);
+                        drawRowAction(y + (2 + k) * rowH, true, lbl, sel ? "Selected" : "Tap to select",
+                                      sel ? "Selected" : "Use", sel, isBusy ? HIT_NONE : HIT_INST_SELECT_CANDIDATE, idx, 108.0f);
+                    }
 
-                        float bY1 = y + 70.0f * uiScale;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, bY1, cX1 - 14.0f * uiScale, bY1 + 38.0f * uiScale, 14.0f * uiScale,
-                                      rgba(0.32f, 0.78f, 0.99f, 0.88f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                      "SELECT DISC (.RVZ / .WBFS / .ISO / .ZIP)", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.29f);
-                        if (!isBusy) pushDeckHit(cX0 + 14.0f * uiScale, bY1, cX1 - 14.0f * uiScale, bY1 + 38.0f * uiScale, HIT_INST_PICK_FILE);
-
-                        float bY2 = y + 116.0f * uiScale;
-                        float halfW = (cw - 36.0f * uiScale) * 0.5f;
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, bY2, cX0 + 14.0f * uiScale + halfW, bY2 + 36.0f * uiScale, 13.0f * uiScale,
-                                      rgba(0.32f, 0.60f, 0.92f, 0.65f), rgba(0.09f, 0.17f, 0.38f, 0.95f),
-                                      "SELECT FOLDER", rgba(0.92f, 0.96f, 1.0f, 1.0f), 0.28f);
-                        drawGlossyBtn(cX1 - 14.0f * uiScale - halfW, bY2, cX1 - 14.0f * uiScale, bY2 + 36.0f * uiScale, 13.0f * uiScale,
-                                      rgba(0.32f, 0.60f, 0.92f, 0.65f), rgba(0.09f, 0.17f, 0.38f, 0.95f),
-                                      "SCAN DOWNLOADS", rgba(0.92f, 0.96f, 1.0f, 1.0f), 0.28f);
-                        if (!isBusy) {
-                            pushDeckHit(cX0 + 14.0f * uiScale, bY2, cX0 + 14.0f * uiScale + halfW, bY2 + 36.0f * uiScale, HIT_INST_PICK_FOLDER);
-                            pushDeckHit(cX1 - 14.0f * uiScale - halfW, bY2, cX1 - 14.0f * uiScale, bY2 + 36.0f * uiScale, HIT_INST_SCAN);
-                        }
-
-                        if (filteredCount > 0) {
-                            float cy = y + 166.0f * uiScale;
-                            drawText("DETECTED ON DEVICE (TAP TO SELECT):", cX0 + 14.0f * uiScale, cy + 10.0f * uiScale, 0.22f * uiScale, cGold, 0);
-                            cy += 18.0f * uiScale;
-                            for (int k = 0; k < filteredCount; k++) {
-                                int idx = filteredIdx[k];
-                                float ry = cy + k * candRowH;
-                                bool isSel = (strcmp(cookSt.sourcePath, allCand[idx].path) == 0);
-                                drawRoundRect(cX0 + 12.0f * uiScale, ry + 2.0f * uiScale, cX1 - 12.0f * uiScale, ry + candRowH - 2.0f * uiScale,
-                                              10.0f * uiScale, isSel ? sc(rgba(0.10f, 0.30f, 0.56f, 0.95f)) : sc(rgba(0.09f, 0.15f, 0.28f, 0.80f)));
-                                char lblBuf[64];
-                                snprintf(lblBuf, sizeof(lblBuf), "%.34s", allCand[idx].label);
-                                drawText(lblBuf, cX0 + 20.0f * uiScale, ry + 21.0f * uiScale, 0.27f * uiScale, isSel ? cGold : cTextPrimary, 0);
-                                if (!isBusy) pushDeckHit(cX0 + 12.0f * uiScale, ry, cX1 - 12.0f * uiScale, ry + candRowH, HIT_INST_SELECT_CANDIDATE, idx);
-                            }
-                        }
-                    });
-
-                    placeCard(1, 224.0f * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, isDone ? cCardBorderGold : cCardBorder);
-                        drawSectionTitle(cX0, y, "CONVERSION & COOKER PROGRESS", isDone ? cGold : cHeader, true);
-
-                        float swRowY = y + 32.0f * uiScale;
-                        drawText("Include Cutscene Movies (~2.3 GB)", cX0 + 14.0f * uiScale, swRowY + 18.0f * uiScale, 0.32f * uiScale, cTextPrimary, 0);
-                        drawText("Uncheck to save storage on mobile", cX0 + 14.0f * uiScale, swRowY + 34.0f * uiScale, 0.23f * uiScale, cTextSecondary, 0);
-                        drawM3Switch(cX1 - swW - 14.0f * uiScale, swRowY + 6.0f * uiScale, swW, swH, mCookIncludeMovies ? 1.0f : 0.0f);
-                        if (!isBusy) pushDeckHit(cX0 + 8.0f * uiScale, swRowY, cX1 - 8.0f * uiScale, swRowY + 42.0f * uiScale, HIT_INST_TOGGLE_MOVIES);
-
-                        float pBarY = y + 86.0f * uiScale;
-                        float barX0 = cX0 + 14.0f * uiScale;
-                        float barX1 = cX1 - 14.0f * uiScale;
-                        float pctFrac = isDone ? 1.0f : std::max(0.0f, std::min(1.0f, cookSt.percent / 100.0f));
-                        drawRoundRect(barX0, pBarY, barX1, pBarY + 10.0f * uiScale, 5.0f * uiScale, sc(rgba(0.10f, 0.16f, 0.34f, 0.96f)));
-                        if (pctFrac > 0.01f) {
-                            drawRoundRect(barX0, pBarY, barX0 + (barX1 - barX0) * pctFrac, pBarY + 10.0f * uiScale, 5.0f * uiScale,
-                                          isDone ? sc(rgba(0.32f, 0.94f, 0.58f, 1.0f)) : sc(rgba(0.22f, 0.80f, 1.0f, 1.0f)));
-                        }
-                        char stBuf[128];
-                        snprintf(stBuf, sizeof(stBuf), "%.46s", cookSt.status[0] ? cookSt.status : "Ready to cook.");
-                        drawText(stBuf, cX0 + 14.0f * uiScale, pBarY + 28.0f * uiScale, 0.26f * uiScale, isErr ? rgba(1.0f, 0.45f, 0.45f, oa) : (isDone ? cGold : cTextPrimary), 0);
-
-                        float actY = y + 132.0f * uiScale;
-                        const char* btnTxt = isBusy ? "COOKING GAME DATA..." : (isDone ? "RE-COOK GAME DATA" : "START COOKING GAME DATA");
-                        drawGlossyBtn(cX0 + 14.0f * uiScale, actY, cX1 - 14.0f * uiScale, actY + 40.0f * uiScale, 15.0f * uiScale,
-                                      isBusy ? rgba(0.42f, 0.50f, 0.65f, 0.55f) : (isDone ? rgba(0.45f, 0.96f, 0.65f, 0.95f) : rgba(1.0f, 0.86f, 0.30f, 0.95f)),
-                                      isBusy ? rgba(0.14f, 0.18f, 0.28f, 0.85f) : (isDone ? rgba(0.11f, 0.52f, 0.28f, 0.98f) : rgba(0.10f, 0.42f, 0.90f, 0.98f)),
-                                      btnTxt, rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.32f);
-                        if (!isBusy && cookSt.sourcePath[0]) {
-                            pushDeckHit(cX0 + 14.0f * uiScale, actY, cX1 - 14.0f * uiScale, actY + 40.0f * uiScale, HIT_INST_START_GAME);
-                        }
-                        drawText(mCachedHasData ? "Target: /sdcard/GalaxyData (Ready to play!)" : "Target: /sdcard/GalaxyData",
-                                 cX0 + 14.0f * uiScale, y + 196.0f * uiScale, 0.24f * uiScale, mCachedHasData ? sc(rgba(0.48f, 0.95f, 0.64f, 1.0f)) : cTextSecondary, 0);
-                        (void)cw;
-                    });
+                    float y2 = beginGroup("Install", 2 * rowH + 46.0f * uiScale);
+                    drawRowToggle(y2, false, "Include Movies (~2.3 GB)", "Turn off to save storage",
+                                  mCookIncludeMovies ? 1.0f : 0.0f, isBusy ? HIT_NONE : HIT_INST_TOGGLE_MOVIES);
+                    drawRowAction(y2 + rowH, true, isBusy ? "Cooking..." : (isDone ? "Finished" : "Ready to Cook"),
+                                  cookSt.status[0] ? cookSt.status : "Target: /sdcard/GalaxyData",
+                                  isBusy ? "Working" : (isDone ? "Re-Cook" : "Start"), !isBusy && cookSt.sourcePath[0] != 0,
+                                  (!isBusy && cookSt.sourcePath[0] != 0) ? HIT_INST_START_GAME : HIT_NONE, 0, 118.0f);
+                    float barY = y2 + 2 * rowH + 18.0f * uiScale;
+                    float frac = isDone ? 1.0f : std::max(0.0f, std::min(1.0f, cookSt.percent / 100.0f));
+                    drawRoundRect(colX0 + padX, barY, colX1 - padX, barY + 10.0f * uiScale, 5.0f * uiScale, sc(rgba(0.82f, 0.89f, 0.96f, 1.0f)));
+                    if (frac > 0.01f) {
+                        drawRoundRect(colX0 + padX, barY, colX0 + padX + (colW - padX * 2.0f) * frac, barY + 10.0f * uiScale, 5.0f * uiScale,
+                                      isDone ? sc(cOkRim) : (isErr ? sc(cDangerRim) : sc(cBlue)));
+                    }
                 } else {
-                    // =====================================================
-                    // Observatory Riivolution Mod Studio (Mode 2)
-                    // =====================================================
                     if (isOptions) {
                         PortRiivPack packs[8];
                         int packCount = port_cooker_get_riiv_packs(packs, 8);
@@ -4440,490 +3900,206 @@ void UIOverlay::render(int screenW, int screenH) {
                         PortRiivOpt opts[24];
                         int optCount = (packCount > 0) ? port_cooker_get_riiv_opts(mCookSelectedPackIdx, opts, 24) : 0;
                         int shownOpts = std::min(optCount, 8);
-                        int memCount = (packCount > 0) ? packs[mCookSelectedPackIdx].ppcPatches : cookSt.ppcPatches;
-
-                        float optRowH = 44.0f * uiScale;
-                        float cfgH = (126.0f + (packCount > 1 ? 40.0f : 0.0f) + (memCount > 0 ? 24.0f : 0.0f) + shownOpts * optRowH) * uiScale;
-                        placeCard(0, cfgH, [&](float cX0, float cX1, float cw, float y, float ch) {
-                            drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBgAlt, cCardBorderGold);
-                            char hdrBuf[96];
-                            snprintf(hdrBuf, sizeof(hdrBuf), "RIIVOLUTION: %.24s", packCount > 0 ? packs[mCookSelectedPackIdx].name : cookSt.packName);
-                            drawSectionTitle(cX0, y, hdrBuf, cGold, true);
-
-                            float cy = y + 36.0f * uiScale;
-                            if (packCount > 1) {
-                                float pw = (cw - 28.0f * uiScale - (packCount - 1) * 6.0f * uiScale) / (float)std::min(packCount, 4);
-                                for (int pi = 0; pi < std::min(packCount, 4); pi++) {
-                                    float px0 = cX0 + 14.0f * uiScale + pi * (pw + 6.0f * uiScale);
-                                    bool sel = (pi == mCookSelectedPackIdx);
-                                    drawGlossyBtn(px0, cy, px0 + pw, cy + 30.0f * uiScale, 10.0f * uiScale,
-                                                  sel ? rgba(1.0f, 0.86f, 0.32f, 0.95f) : rgba(0.32f, 0.54f, 0.85f, 0.45f),
-                                                  sel ? rgba(0.10f, 0.42f, 0.90f, 0.98f) : rgba(0.08f, 0.14f, 0.30f, 0.90f),
-                                                  packs[pi].id, rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.25f);
-                                    pushDeckHit(px0, cy, px0 + pw, cy + 30.0f * uiScale, HIT_INST_SELECT_PACK, pi);
-                                }
-                                cy += 40.0f * uiScale;
-                            }
-
-                            if (memCount > 0) {
-                                char mBuf[96];
-                                snprintf(mBuf, sizeof(mBuf), "Note: %d Wii PPC <memory> patches skipped on ARM64; assets active.", memCount);
-                                drawText(mBuf, cX0 + 14.0f * uiScale, cy + 12.0f * uiScale, 0.22f * uiScale, cGold, 0);
-                                cy += 24.0f * uiScale;
-                            }
-
-                            for (int oi = 0; oi < shownOpts; oi++) {
-                                float ry = cy + oi * optRowH;
-                                drawRoundRect(cX0 + 12.0f * uiScale, ry + 2.0f * uiScale, cX1 - 12.0f * uiScale, ry + optRowH - 2.0f * uiScale,
-                                              10.0f * uiScale, sc(rgba(0.09f, 0.16f, 0.30f, 0.82f)));
-                                char oname[48];
-                                snprintf(oname, sizeof(oname), "%.26s", opts[oi].name);
-                                drawText(oname, cX0 + 18.0f * uiScale, ry + 25.0f * uiScale, 0.28f * uiScale, cTextPrimary, 0);
-
-                                int cidx = std::max(0, std::min(opts[oi].choiceCount - 1, mCookOptionChoices[oi]));
-                                const char* cname = (opts[oi].choiceCount > 0) ? opts[oi].choices[cidx] : "Default";
-                                char chLbl[48];
-                                snprintf(chLbl, sizeof(chLbl), "< %.16s >", cname);
-                                float pw = 136.0f * uiScale;
-                                drawGlossyBtn(cX1 - 16.0f * uiScale - pw, ry + 6.0f * uiScale, cX1 - 16.0f * uiScale, ry + optRowH - 6.0f * uiScale,
-                                              11.0f * uiScale, rgba(0.32f, 0.80f, 0.99f, 0.82f), rgba(0.08f, 0.32f, 0.72f, 0.96f),
-                                              chLbl, rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.25f);
-                                pushDeckHit(cX0 + 12.0f * uiScale, ry, cX1 - 12.0f * uiScale, ry + optRowH, HIT_INST_CYCLE_OPT, oi);
-                            }
-
-                            float btnY = y + ch - 48.0f * uiScale;
-                            float bW = (cw - 36.0f * uiScale) * 0.58f;
-                            drawGlossyBtn(cX0 + 14.0f * uiScale, btnY, cX0 + 14.0f * uiScale + bW, btnY + 38.0f * uiScale, 14.0f * uiScale,
-                                          rgba(0.45f, 0.95f, 0.65f, 0.95f), rgba(0.11f, 0.52f, 0.28f, 0.98f),
-                                          "COOK & INSTALL MOD", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.31f);
-                            pushDeckHit(cX0 + 14.0f * uiScale, btnY, cX0 + 14.0f * uiScale + bW, btnY + 38.0f * uiScale, HIT_INST_START_MOD);
-
-                            float cW = cw - 36.0f * uiScale - bW;
-                            drawGlossyBtn(cX1 - 14.0f * uiScale - cW, btnY, cX1 - 14.0f * uiScale, btnY + 38.0f * uiScale, 14.0f * uiScale,
-                                          rgba(0.85f, 0.36f, 0.40f, 0.78f), rgba(0.38f, 0.12f, 0.18f, 0.94f),
-                                          "CANCEL", rgba(1.0f, 0.92f, 0.92f, 1.0f), 0.29f);
-                            pushDeckHit(cX1 - 14.0f * uiScale - cW, btnY, cX1 - 14.0f * uiScale, btnY + 38.0f * uiScale, HIT_INST_CANCEL_MOD);
-                        });
+                        float y = beginGroup("Configure Mod Options", (1 + shownOpts + 1) * rowH);
+                        char pSub[96];
+                        snprintf(pSub, sizeof(pSub), "Pack: %.32s", packCount > 0 ? packs[mCookSelectedPackIdx].name : cookSt.packName);
+                        drawRowAction(y, false, "Riivolution Pack", pSub, "Next Pack", false, HIT_INST_SELECT_PACK,
+                                      (packCount > 0 ? (mCookSelectedPackIdx + 1) % packCount : 0), 118.0f);
+                        for (int oi = 0; oi < shownOpts; oi++) {
+                            int cidx = std::max(0, std::min(opts[oi].choiceCount - 1, mCookOptionChoices[oi]));
+                            const char* cname = (opts[oi].choiceCount > 0) ? opts[oi].choices[cidx] : "Default";
+                            char cLbl[40];
+                            snprintf(cLbl, sizeof(cLbl), "%.16s", cname);
+                            drawRowAction(y + (1 + oi) * rowH, true, opts[oi].name, nullptr, cLbl, false, HIT_INST_CYCLE_OPT, oi, 152.0f);
+                        }
+                        drawRowDualAction(y + (1 + shownOpts) * rowH, true, "Install Pack",
+                                          "Install", true, HIT_INST_START_MOD, "Cancel", HIT_INST_CANCEL_MOD);
                     } else {
-                        float candRowH = 34.0f * uiScale;
-                        float modSrcH = (166.0f + (filteredCount > 0 ? (26.0f + filteredCount * candRowH) : 16.0f)) * uiScale;
-                        placeCard(0, modSrcH, [&](float cX0, float cX1, float cw, float y, float ch) {
-                            drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, cCardBorderGold);
-                            drawSectionTitle(cX0, y, "INSTALL RIIVOLUTION MOD", cGold, true);
-                            drawText("Pick a .zip archive or extracted riivolution/ folder", cX0 + 14.0f * uiScale, y + 38.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-
-                            float bY1 = y + 54.0f * uiScale;
-                            float halfW = (cw - 36.0f * uiScale) * 0.5f;
-                            drawGlossyBtn(cX0 + 14.0f * uiScale, bY1, cX0 + 14.0f * uiScale + halfW, bY1 + 38.0f * uiScale, 14.0f * uiScale,
-                                          rgba(0.32f, 0.78f, 0.99f, 0.88f), rgba(0.06f, 0.38f, 0.86f, 0.98f),
-                                          "SELECT MOD .ZIP", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.29f);
-                            drawGlossyBtn(cX1 - 14.0f * uiScale - halfW, bY1, cX1 - 14.0f * uiScale, bY1 + 38.0f * uiScale, 14.0f * uiScale,
-                                          rgba(1.0f, 0.86f, 0.30f, 0.90f), rgba(0.76f, 0.48f, 0.04f, 0.96f),
-                                          "SELECT MOD FOLDER", rgba(1.0f, 0.99f, 0.90f, 1.0f), 0.29f);
-                            if (!isBusy) {
-                                pushDeckHit(cX0 + 14.0f * uiScale, bY1, cX0 + 14.0f * uiScale + halfW, bY1 + 38.0f * uiScale, HIT_INST_PICK_FILE);
-                                pushDeckHit(cX1 - 14.0f * uiScale - halfW, bY1, cX1 - 14.0f * uiScale, bY1 + 38.0f * uiScale, HIT_INST_PICK_FOLDER);
-                            }
-
-                            float bY2 = y + 100.0f * uiScale;
-                            drawGlossyBtn(cX0 + 14.0f * uiScale, bY2, cX1 - 14.0f * uiScale, bY2 + 34.0f * uiScale, 13.0f * uiScale,
-                                          rgba(0.32f, 0.60f, 0.92f, 0.65f), rgba(0.09f, 0.17f, 0.38f, 0.95f),
-                                          "SCAN /sdcard/Riivolution & DOWNLOADS", rgba(0.92f, 0.96f, 1.0f, 1.0f), 0.27f);
-                            if (!isBusy) pushDeckHit(cX0 + 14.0f * uiScale, bY2, cX1 - 14.0f * uiScale, bY2 + 34.0f * uiScale, HIT_INST_SCAN);
-
-                            if (filteredCount > 0) {
-                                float cy = y + 148.0f * uiScale;
-                                drawText("DETECTED MODS (TAP TO INSTALL):", cX0 + 14.0f * uiScale, cy + 10.0f * uiScale, 0.22f * uiScale, cGold, 0);
-                                cy += 18.0f * uiScale;
-                                for (int k = 0; k < filteredCount; k++) {
-                                    int idx = filteredIdx[k];
-                                    float ry = cy + k * candRowH;
-                                    drawRoundRect(cX0 + 12.0f * uiScale, ry + 2.0f * uiScale, cX1 - 12.0f * uiScale, ry + candRowH - 2.0f * uiScale,
-                                                  10.0f * uiScale, sc(rgba(0.09f, 0.15f, 0.28f, 0.82f)));
-                                    char lblBuf[64];
-                                    snprintf(lblBuf, sizeof(lblBuf), "%.34s", allCand[idx].label);
-                                    drawText(lblBuf, cX0 + 20.0f * uiScale, ry + 21.0f * uiScale, 0.27f * uiScale, cTextPrimary, 0);
-                                    if (!isBusy) pushDeckHit(cX0 + 12.0f * uiScale, ry, cX1 - 12.0f * uiScale, ry + candRowH, HIT_INST_SELECT_CANDIDATE, idx);
-                                }
-                            } else {
-                                drawText("Tip: Drop packs in /sdcard/Riivolution/ or Downloads.", cX0 + 14.0f * uiScale, y + 158.0f * uiScale, 0.22f * uiScale, cTextSecondary, 0);
-                            }
-                        });
+                        int sRows = 2 + filteredCount;
+                        float y = beginGroup("Install Riivolution Mod", sRows * rowH);
+                        drawRowDualAction(y, false, "Mod Archive or Folder", "Pick .ZIP", true, isBusy ? HIT_NONE : HIT_INST_PICK_FILE,
+                                          "Pick Folder", isBusy ? HIT_NONE : HIT_INST_PICK_FOLDER);
+                        drawRowAction(y + rowH, true, "Scan /sdcard/Riivolution",
+                                      cookSt.status[0] ? cookSt.status : "Drop packs in Riivolution or Downloads",
+                                      "Scan", false, isBusy ? HIT_NONE : HIT_INST_SCAN, 0, 100.0f);
+                        for (int k = 0; k < filteredCount; k++) {
+                            int idx = filteredIdx[k];
+                            char lbl[64];
+                            snprintf(lbl, sizeof(lbl), "%.34s", allCand[idx].label);
+                            drawRowAction(y + (2 + k) * rowH, true, lbl, "Tap to inspect options",
+                                          "Select", true, isBusy ? HIT_NONE : HIT_INST_SELECT_CANDIDATE, idx, 108.0f);
+                        }
                     }
 
-                    // Progress + Installed Mods management card on Col 1
                     int modCount = port_mods_count();
-                    int shownMods = std::min(modCount, 5);
-                    float modRowH = 42.0f * uiScale;
-                    float modProgH = (118.0f + shownMods * modRowH) * uiScale;
-                    placeCard(1, modProgH, [&](float cX0, float cX1, float cw, float y, float ch) {
-                        drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, cCardBg, isDone ? cCardBorderGold : cCardBorder);
-                        drawSectionTitle(cX0, y, "MOD COOKER & INSTALLED MODS", cHeader, true);
-
-                        float barX0 = cX0 + 14.0f * uiScale;
-                        float barX1 = cX1 - 14.0f * uiScale;
-                        float barY = y + 36.0f * uiScale;
-                        float pctFrac = isDone ? 1.0f : std::max(0.0f, std::min(1.0f, cookSt.percent / 100.0f));
-                        drawRoundRect(barX0, barY, barX1, barY + 9.0f * uiScale, 4.5f * uiScale, sc(rgba(0.10f, 0.16f, 0.34f, 0.96f)));
-                        if (pctFrac > 0.01f) {
-                            drawRoundRect(barX0, barY, barX0 + (barX1 - barX0) * pctFrac, barY + 9.0f * uiScale, 4.5f * uiScale,
-                                          isDone ? sc(rgba(0.32f, 0.94f, 0.58f, 1.0f)) : sc(rgba(0.22f, 0.80f, 1.0f, 1.0f)));
+                    int shownMods = std::min(modCount, 6);
+                    float y2 = beginGroup("Installed Mods", std::max(1, shownMods) * rowH);
+                    if (shownMods == 0) {
+                        drawText("No cooked Riivolution mods installed yet.", colX0 + padX, y2 + rowH * 0.5f + 5.5f * uiScale, 0.35f * uiScale, cMuted, 0);
+                    } else {
+                        for (int mi = 0; mi < shownMods; mi++) {
+                            PortModInfo info{};
+                            if (!port_mods_get(mi, &info)) continue;
+                            float ry = y2 + mi * rowH;
+                            if (mi > 0) drawRowDivider(colX0, colX1, ry);
+                            float midY = ry + rowH * 0.5f;
+                            drawText(info.name, colX0 + padX, ry + 23.0f * uiScale, 0.38f * uiScale, cInk, 0);
+                            char sbuf[64];
+                            snprintf(sbuf, sizeof(sbuf), "%d files (%d new)", info.fileCount, info.createdCount);
+                            drawText(sbuf, colX0 + padX, ry + 41.0f * uiScale, 0.27f * uiScale, cMuted, 0);
+                            float delW = 68.0f * uiScale;
+                            float delX1 = colX1 - padX, delX0 = delX1 - delW;
+                            float swX = delX0 - swW - 14.0f * uiScale;
+                            drawWiiSwitch(swX, midY - swH * 0.5f, swW, swH, info.enabled ? 1.0f : 0.0f, oa);
+                            pushDeckHit(colX0 + 8.0f * uiScale, ry, swX + swW + 6.0f * uiScale, ry + rowH, HIT_TOGGLE_MOD, mi);
+                            drawPillLabelBtn(delX0, midY - 15.0f * uiScale, delX1, midY + 15.0f * uiScale, "Remove", false,
+                                             cDangerRim, cDangerFill, rgba(0.65f, 0.12f, 0.12f, 1.0f), 0.27f);
+                            if (!isBusy) pushDeckHit(delX0, ry + 4.0f * uiScale, delX1, ry + rowH - 4.0f * uiScale, HIT_INST_DELETE_MOD, mi);
                         }
-                        char stBuf[128];
-                        snprintf(stBuf, sizeof(stBuf), "%.46s", cookSt.status[0] ? cookSt.status : "Ready.");
-                        drawText(stBuf, cX0 + 14.0f * uiScale, barY + 26.0f * uiScale, 0.25f * uiScale, isErr ? rgba(1.0f, 0.45f, 0.45f, oa) : cTextPrimary, 0);
-
-                        float cy = y + 84.0f * uiScale;
-                        if (shownMods == 0) {
-                            drawText("No cooked Riivolution mods yet.", cX0 + 14.0f * uiScale, cy + 8.0f * uiScale, 0.25f * uiScale, cTextSecondary, 0);
-                        } else {
-                            for (int mi = 0; mi < shownMods; mi++) {
-                                PortModInfo info{};
-                                if (!port_mods_get(mi, &info)) continue;
-                                float ry = cy + mi * modRowH;
-                                drawRoundRect(cX0 + 10.0f * uiScale, ry + 2.0f * uiScale, cX1 - 10.0f * uiScale, ry + modRowH - 2.0f * uiScale,
-                                              10.0f * uiScale, sc(rgba(0.10f, 0.16f, 0.28f, 0.78f)));
-                                char tbuf[48];
-                                snprintf(tbuf, sizeof(tbuf), "%.20s", info.name);
-                                drawText(tbuf, cX0 + 18.0f * uiScale, ry + 18.0f * uiScale, 0.28f * uiScale, cTextPrimary, 0);
-                                char sbuf[64];
-                                snprintf(sbuf, sizeof(sbuf), "%d files (%d new)", info.fileCount, info.createdCount);
-                                drawText(sbuf, cX0 + 18.0f * uiScale, ry + 33.0f * uiScale, 0.21f * uiScale, cTextSecondary, 0);
-
-                                float delW = 30.0f * uiScale;
-                                float delX1 = cX1 - 14.0f * uiScale;
-                                float delX0 = delX1 - delW;
-                                float swX = delX0 - swW - 8.0f * uiScale;
-                                drawM3Switch(swX, ry + 7.0f * uiScale, swW, swH, info.enabled ? 1.0f : 0.0f);
-                                pushDeckHit(cX0 + 10.0f * uiScale, ry, swX + swW + 2.0f * uiScale, ry + modRowH, HIT_TOGGLE_MOD, mi);
-
-                                drawGlossyBtn(delX0, ry + 7.0f * uiScale, delX1, ry + modRowH - 7.0f * uiScale, 8.0f * uiScale,
-                                              rgba(0.95f, 0.42f, 0.46f, 0.72f), rgba(0.42f, 0.12f, 0.18f, 0.92f),
-                                              "X", rgba(1.0f, 0.92f, 0.92f, 1.0f), 0.26f);
-                                if (!isBusy) pushDeckHit(delX0, ry + 4.0f * uiScale, delX1, ry + modRowH - 4.0f * uiScale, HIT_INST_DELETE_MOD, mi);
-                            }
-                        }
-                        (void)cw;
-                    });
+                    }
                 }
 
-                // Live Console Log Card (Column 1)
                 char logLines[8][160];
-                int logN = hasCookerStatus ? port_cooker_get_log_lines(logLines, 7) : 0;
-                placeCard(1, (48.0f + std::max(2, logN) * 18.0f) * uiScale, [&](float cX0, float cX1, float cw, float y, float ch) {
-                    drawCard(cX0, y, cX1, y + ch, 18.0f * uiScale, sc(rgba(0.032f, 0.056f, 0.160f, 0.95f)), cCardBorder);
-                    drawSectionTitle(cX0, y, "ENGINE CONSOLE", cHeader, false);
-                    float ly = y + 38.0f * uiScale;
-                    if (logN == 0) {
-                        drawText("[Ready] Select a source or mod to begin.", cX0 + 14.0f * uiScale, ly, 0.23f * uiScale, cTextSecondary, 0);
-                    } else {
-                        for (int li = 0; li < logN; li++) {
-                            char truncBuf[72];
-                            snprintf(truncBuf, sizeof(truncBuf), "%.56s", logLines[li]);
-                            drawText(truncBuf, cX0 + 14.0f * uiScale, ly + li * 17.0f * uiScale, 0.22f * uiScale, cTextSecondary, 0);
-                        }
+                int logN = hasCookerStatus ? port_cooker_get_log_lines(logLines, 6) : 0;
+                float logH = (24.0f + std::max(1, logN) * 20.0f) * uiScale;
+                float yl = beginGroup("Log", logH);
+                if (logN == 0) {
+                    drawText("Ready.", colX0 + padX, yl + 28.0f * uiScale, 0.31f * uiScale, cMuted, 0);
+                } else {
+                    for (int li = 0; li < logN; li++) {
+                        char tbuf[76];
+                        snprintf(tbuf, sizeof(tbuf), "%.64s", logLines[li]);
+                        drawText(tbuf, colX0 + padX, yl + (24.0f + li * 20.0f) * uiScale, 0.28f * uiScale, cMuted, 0);
                     }
-                    (void)cw;
-                });
+                }
             }
 
-            float totalContentH = (twoCol ? std::max(colY[0], colY[1]) : colY[0]) + 8.0f * uiScale;
+            float totalContentH = (curY - baseContentY) + 10.0f * uiScale;
             mSettingsMaxScroll = std::max(0.0f, totalContentH - visibleDeckH);
             mDrawerScrollY = std::max(0.0f, std::min(mDrawerScrollY, mSettingsMaxScroll));
             mDrawerScrollTarget = std::max(0.0f, std::min(mDrawerScrollTarget, mSettingsMaxScroll));
-
             if (mSettingsMaxScroll > 1.0f) {
                 float thumbH = std::max(28.0f * uiScale, visibleDeckH * (visibleDeckH / totalContentH));
-                float thumbY = mDeckTopY + (mDrawerScrollY / mSettingsMaxScroll) * (visibleDeckH - thumbH);
-                drawRoundRect(deckX1 - 4.0f * uiScale, thumbY, deckX1, thumbY + thumbH, 2.0f * uiScale, rgba(0.45f, 0.85f, 1.0f, 0.48f * oa));
+                float thumbY = deckTopY + (mDrawerScrollY / mSettingsMaxScroll) * (visibleDeckH - thumbH);
+                drawRoundRect(colX1 + 10.0f * uiScale, thumbY, colX1 + 15.0f * uiScale, thumbY + thumbH, 2.5f * uiScale, rgba(1, 1, 1, 0.55f * oa));
             }
         }
 
         // ---------------------------------------------------------
-        // B. Real SMG Cerulean Stagebase Header Bar (exact pausemenu.brlyt PicStagebase!)
+        // B. Fixed Header Chrome (drawn ABOVE scrolled cards so zero leak!)
         // ---------------------------------------------------------
-        addGradRect(0.0f, 0.0f, w, headerH,
-                    rgba(0.00f, 0.36f, 0.48f, (liveHud.inGame ? 0.88f : 0.95f) * oa),
-                    rgba(0.00f, 0.26f, 0.38f, (liveHud.inGame ? 0.80f : 0.92f) * oa));
-        drawRoundRect(0.0f, headerH - 2.0f * uiScale, w, headerH, 0.0f, rgba(0.45f, 0.86f, 1.00f, 0.72f * oa));
-        drawRoundRect(0.0f, mDeckBottomY + 2.0f * uiScale, w, h, 0.0f, rgba(0.00f, 0.18f, 0.28f, (liveHud.inGame ? 0.60f : 0.92f) * oa));
+        drawRoundRect(0.0f, topBarH, w, deckTopY - 2.0f * uiScale, 0.0f, rgba(0.04f, 0.11f, 0.19f, 0.94f * oa));
+        drawRoundRect(0.0f, 0.0f, w, topBarH, 0.0f, cStageBand);
+        drawRoundRect(0.0f, topBarH - 2.0f * uiScale, w, topBarH, 0.0f, cStageLine);
 
-        // ---------------------------------------------------------
-        // C. Top Header Bar: Real SMG PauseMenu Title & Live Counters
-        // ---------------------------------------------------------
-        float doneW = 122.0f * uiScale;
-        float doneX1 = w - 20.0f * uiScale;
-        float doneX0 = doneX1 - doneW;
-        drawGlossyBtn(doneX0, 14.0f * uiScale, doneX1, headerH - 14.0f * uiScale, 20.0f * uiScale,
-                      rgba(0.32f, 0.78f, 1.00f, 0.98f), rgba(0.96f, 0.98f, 1.00f, 0.98f),
-                      mOpenedFromPauseMenu ? "< Pause" : (liveHud.inGame ? "Continue" : "Done"),
-                      rgba(0.11f, 0.16f, 0.25f, 1.0f), 0.35f);
-        pushFixedHit(doneX0, 8.0f * uiScale, doneX1, headerH - 8.0f * uiScale, HIT_CLOSE);
+        // Top-left REAL BackButton.arc button
+        float backW = 136.0f * uiScale, backH = 40.0f * uiScale;
+        float backX0 = 24.0f * uiScale, backY0 = (topBarH - backH) * 0.5f;
+        const char* backLabel = mWarpMenuOpen ? "Mods" : (mInstallerMode != 0 ? "Settings" : "Back");
+        int backKind = mWarpMenuOpen ? HIT_WARP_BACK : (mInstallerMode != 0 ? HIT_INST_BACK : HIT_CLOSE);
+        drawWiiBackBtn(backX0, backY0, backX0 + backW, backY0 + backH, backLabel, oa, false);
+        pushFixedHit(backX0 - 6.0f * uiScale, backY0 - 6.0f * uiScale, backX0 + backW + 6.0f * uiScale, backY0 + backH + 6.0f * uiScale, backKind);
 
+        // Centered clean page title (MessageFont26.brfnt, crisp white + soft shadow)
+        const char* pageTitle = mWarpMenuOpen ? "Galaxy Warp"
+                              : (mInstallerMode == 1 ? "Game Setup"
+                              : (mInstallerMode == 2 ? "Mod Studio" : "Settings"));
+        drawText(pageTitle, w * 0.5f, topBarH * 0.5f + 10.0f * uiScale + 2.0f * uiScale, 0.62f * uiScale, rgba(0, 0, 0, 0.42f * oa), 1);
+        drawText(pageTitle, w * 0.5f, topBarH * 0.5f + 10.0f * uiScale, 0.62f * uiScale, rgba(1, 1, 1, oa), 1);
+
+        // Optional right-side header action (Launch Warp only!)
         if (mWarpMenuOpen) {
-            float backX0 = 18.0f * uiScale;
-            float backX1 = backX0 + 106.0f * uiScale;
-            drawGlossyBtn(backX0, 14.0f * uiScale, backX1, headerH - 14.0f * uiScale, 20.0f * uiScale,
-                          rgba(0.92f, 0.96f, 1.00f, 0.72f), rgba(0.12f, 0.16f, 0.24f, 0.84f),
-                          "< Back", rgba(0.96f, 0.98f, 1.0f, 1.0f), 0.33f);
-            pushFixedHit(backX0, 8.0f * uiScale, backX1, headerH - 8.0f * uiScale, HIT_WARP_BACK);
-
-            drawStar(backX1 + 26.0f * uiScale, headerH * 0.5f, 13.0f * uiScale, cGold, animPhase * 0.9f);
-            drawText("Galaxy Warp", backX1 + 47.0f * uiScale, headerH * 0.5f + 8.0f * uiScale, 0.48f * uiScale, sc(rgba(0,0,0,0.45f)), 0);
-            drawText("Galaxy Warp", backX1 + 46.0f * uiScale, headerH * 0.5f + 7.0f * uiScale, 0.48f * uiScale, cTextPrimary, 0);
-
-            float lW = 138.0f * uiScale;
-            float lX1 = doneX0 - 12.0f * uiScale;
-            float lX0 = lX1 - lW;
-            drawGlossyBtn(lX0, 14.0f * uiScale, lX1, headerH - 14.0f * uiScale, 20.0f * uiScale,
-                          rgba(1.00f, 0.90f, 0.36f, 0.98f), rgba(0.98f, 0.78f, 0.18f, 0.98f),
-                          "Launch Warp", rgba(0.22f, 0.14f, 0.02f, 1.0f), 0.32f);
-            pushFixedHit(lX0, 8.0f * uiScale, lX1, headerH - 8.0f * uiScale, HIT_WARP_LAUNCH);
-        } else if (mInstallerMode != 0) {
-            float backX0 = 18.0f * uiScale;
-            float backX1 = backX0 + 116.0f * uiScale;
-            drawGlossyBtn(backX0, 14.0f * uiScale, backX1, headerH - 14.0f * uiScale, 20.0f * uiScale,
-                          rgba(0.92f, 0.96f, 1.00f, 0.72f), rgba(0.12f, 0.16f, 0.24f, 0.84f),
-                          "< Settings", rgba(0.96f, 0.98f, 1.0f, 1.0f), 0.32f);
-            pushFixedHit(backX0, 8.0f * uiScale, backX1, headerH - 8.0f * uiScale, HIT_INST_BACK);
-
-            drawStar(backX1 + 26.0f * uiScale, headerH * 0.5f, 13.0f * uiScale, cGold, animPhase * 0.9f);
-            const char* instTitle = mInstallerMode == 2 ? "Riivolution Mod Studio" : "GalaxyInstaller";
-            drawText(instTitle, backX1 + 47.0f * uiScale, headerH * 0.5f + 8.0f * uiScale, 0.46f * uiScale, sc(rgba(0,0,0,0.45f)), 0);
-            drawText(instTitle, backX1 + 46.0f * uiScale, headerH * 0.5f + 7.0f * uiScale, 0.46f * uiScale, cTextPrimary, 0);
-        } else if (liveHud.inGame) {
-            // Actual SMG Pause Menu top bar: Power Star + Galaxy Title + Live Star / Coin / Star Bit / Lives Counters!
-            float emblemX = 34.0f * uiScale;
-            float emblemY = headerH * 0.5f;
-            drawStar(emblemX, emblemY, 14.0f * uiScale, cGold, sinf(animPhase * 1.1f) * 0.12f);
-            const char* galTitle = lookupGalaxyName(liveHud.stageName);
-            if (!galTitle[0]) galTitle = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
-            drawText(galTitle, emblemX + 24.0f * uiScale, headerH * 0.5f + 1.0f * uiScale, 0.44f * uiScale, sc(rgba(0,0,0,0.52f)), 0);
-            drawText(galTitle, emblemX + 23.0f * uiScale, headerH * 0.5f, 0.44f * uiScale, cTextPrimary, 0);
-            drawText(mPlusEdition ? "PAUSED  •  GalaxyMobile+ v0.7.8" : "PAUSED  •  GalaxyMobile v0.7.8",
-                     emblemX + 24.0f * uiScale, headerH * 0.5f + 18.0f * uiScale, 0.24f * uiScale, cGold, 0);
-
-            // Real SMG HUD Counter Pills (real Star/Coin/Star Bit/Mario-Luigi textures + NumberFont.brfnt!)
-            auto drawCounterPill = [&](float rightX, const char* numTxt, int iconKind) -> float {
-                float pw = 80.0f * uiScale;
-                float ph = 34.0f * uiScale;
-                float x0 = rightX - pw;
-                float y0 = (headerH - ph) * 0.5f;
-                if (!drawSmgCapsule(x0, y0, rightX, y0 + ph, smg_ui::TEX_BTN_C,
-                                    rgba(0.45f, 0.86f, 1.0f, 0.82f), rgba(0.02f, 0.16f, 0.26f, 0.86f), oa, false)) {
-                    drawRoundRect(x0, y0, rightX, y0 + ph, ph * 0.5f, sc(rgba(0.92f, 0.96f, 1.0f, 0.45f)));
-                    drawRoundRect(x0 + 1.4f * uiScale, y0 + 1.4f * uiScale, rightX - 1.4f * uiScale, y0 + ph - 1.4f * uiScale, (ph - 2.8f * uiScale) * 0.5f, sc(rgba(0.05f, 0.08f, 0.14f, 0.78f)));
-                }
-                float ix = x0 + 18.0f * uiScale;
-                float iy = y0 + ph * 0.5f;
-                bool isLuigi = mPlusEdition && (mSettings.playerCharacter != 0);
-                smg_ui::TexId tid = (iconKind == 0) ? smg_ui::TEX_ICON_STAR :
-                                    (iconKind == 1) ? smg_ui::TEX_ICON_COIN :
-                                    (iconKind == 2) ? smg_ui::TEX_ICON_STAR_PIECE :
-                                    (isLuigi ? smg_ui::TEX_ICON_LUIGI : smg_ui::TEX_ICON_MARIO);
-                if (!drawSmgIcon(tid, ix, iy, 22.0f * uiScale, oa)) {
-                    if (iconKind == 0) drawStar(ix, iy, 8.2f * uiScale, cGold, 0.0f);
-                    else if (iconKind == 1) {
-                        drawCircle(ix, iy, 7.2f * uiScale, sc(rgba(1.0f, 0.80f, 0.16f, 1.0f)));
-                        drawCircle(ix, iy, 4.4f * uiScale, sc(rgba(1.0f, 0.93f, 0.48f, 1.0f)));
-                    } else if (iconKind == 2) drawSparkle(ix, iy, 8.0f * uiScale, sc(rgba(0.45f, 0.90f, 1.0f, 1.0f)), 0.35f);
-                    else drawCircle(ix, iy, 7.0f * uiScale, sc(isLuigi ? rgba(0.22f, 0.82f, 0.32f, 1.0f) : rgba(0.94f, 0.24f, 0.22f, 1.0f)));
-                }
-                if (!drawSmgDigits(numTxt, rightX - 11.0f * uiScale, iy + 8.5f * uiScale, 20.0f * uiScale, sc(rgba(1, 1, 1, 1)), 2)) {
-                    drawText(numTxt, rightX - 11.0f * uiScale, iy + 5.5f * uiScale, 0.32f * uiScale, cTextPrimary, 2);
-                }
-                return x0 - 8.0f * uiScale;
-            };
-
-            if (w >= 900.0f * uiScale) {
-                char buf[16];
-                float cx = doneX0 - 14.0f * uiScale;
-                snprintf(buf, sizeof(buf), "%d", liveHud.lives);
-                cx = drawCounterPill(cx, buf, 3);
-                snprintf(buf, sizeof(buf), "%d", liveHud.starPieces);
-                cx = drawCounterPill(cx, buf, 2);
-                snprintf(buf, sizeof(buf), "%d", liveHud.coins);
-                cx = drawCounterPill(cx, buf, 1);
-                snprintf(buf, sizeof(buf), "%d", liveHud.stars);
-                drawCounterPill(cx, buf, 0);
-            }
-        } else {
-            float emblemX = 38.0f * uiScale;
-            float emblemY = headerH * 0.5f;
-            if (!drawSmgIcon(smg_ui::TEX_ICON_GET_STAR, emblemX, emblemY, 30.0f * uiScale, oa)) {
-                drawStar(emblemX, emblemY, 15.0f * uiScale, cGold, sinf(animPhase * 1.2f) * 0.14f);
-            }
-            const char* mainTitle = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
-            drawText(mainTitle, emblemX + 27.0f * uiScale, headerH * 0.5f, 0.50f * uiScale, sc(rgba(0,0,0,0.45f)), 0);
-            drawText(mainTitle, emblemX + 26.0f * uiScale, headerH * 0.5f - 1.0f * uiScale, 0.50f * uiScale, cTextPrimary, 0);
-            drawText("v0.7.8", emblemX + 27.0f * uiScale, headerH * 0.5f + 17.0f * uiScale, 0.28f * uiScale, mPlusEdition ? cGold : cHeader, 0);
-
-            float donateW = 92.0f * uiScale;
-            float donateX1 = doneX0 - 12.0f * uiScale;
-            float donateX0 = donateX1 - donateW;
-            drawGlossyBtn(donateX0, 14.0f * uiScale, donateX1, headerH - 14.0f * uiScale, 20.0f * uiScale,
-                          rgba(1.0f, 0.72f, 0.75f, 0.92f), rgba(0.84f, 0.22f, 0.28f, 0.96f),
-                          "Ko-fi", rgba(1.0f, 1.0f, 1.0f, 1.0f), 0.34f);
-            pushFixedHit(donateX0, 8.0f * uiScale, donateX1, headerH - 8.0f * uiScale, HIT_DONATE);
+            float lw = 128.0f * uiScale;
+            float lx1 = w - 24.0f * uiScale, lx0 = lx1 - lw;
+            drawPillLabelBtn(lx0, backY0, lx1, backY0 + backH, "Launch", true, cGoldRim, cGoldFill, rgba(0.24f, 0.14f, 0.02f, 1.0f), 0.36f);
+            pushFixedHit(lx0, backY0 - 6.0f * uiScale, lx1, backY0 + backH + 6.0f * uiScale, HIT_WARP_LAUNCH);
         }
 
-        // ---------------------------------------------------------
-        // D. Floating Wii SMG Left Capsule Navigation (No Heavy Boxy Sidebar!)
-        // ---------------------------------------------------------
-        float navX0 = railX0 + 6.0f * uiScale;
-        float navX1 = railX1 - 6.0f * uiScale;
-
-        // Helper for unselected real SMG capsule pill behind each tab
-        auto drawNavPillBg = [&](float y, float hPill, bool isSel) {
-            if (!isSel) {
-                if (!drawSmgCapsule(navX0, y, navX1, y + hPill, smg_ui::TEX_BTN_C,
-                                    rgba(0.45f, 0.84f, 1.00f, 0.78f), rgba(0.02f, 0.16f, 0.25f, 0.82f), oa, true)) {
-                    float pr = hPill * 0.5f;
-                    drawRoundRect(navX0, y, navX1, y + hPill, pr, sc(rgba(0.90f, 0.94f, 1.00f, 0.40f)));
-                    drawRoundRect(navX0 + 1.4f * uiScale, y + 1.4f * uiScale, navX1 - 1.4f * uiScale, y + hPill - 1.4f * uiScale, std::max(1.0f, pr - 1.4f * uiScale), sc(rgba(0.06f, 0.09f, 0.14f, 0.70f)));
-                }
-            }
-        };
-
-        // Animated Real SMG Active Capsule Indicator (PauseMenu.arc/mybuttonatypeside.tpl!)
-        if (!drawSmgCapsule(navX0, mTabIndicatorY, navX1, mTabIndicatorY + mTabIndicatorH, smg_ui::TEX_BTN_A,
-                            rgba(0.00f, 0.63f, 1.00f, 1.00f), rgba(0.10f, 0.54f, 0.94f, 1.00f), oa, true)) {
-            float indR = mTabIndicatorH * 0.5f;
-            drawRoundRect(navX0, mTabIndicatorY, navX1, mTabIndicatorY + mTabIndicatorH, indR, sc(rgba(0.95f, 0.98f, 1.00f, 0.96f)));
-            drawRoundRect(navX0 + 1.8f * uiScale, mTabIndicatorY + 1.8f * uiScale, navX1 - 1.8f * uiScale, mTabIndicatorY + mTabIndicatorH - 1.8f * uiScale, std::max(1.0f, indR - 1.8f * uiScale), sc(rgba(0.10f, 0.50f, 0.95f, 0.98f)));
-        }
-
+        // Centered Horizontal Capsule Tab Strip
+        float ty0 = topBarH + 12.0f * uiScale;
+        float th = 34.0f * uiScale;
         if (mWarpMenuOpen) {
+            float tGap = 6.0f * uiScale;
+            float maxBarW = std::min(w - 36.0f * uiScale, 820.0f * uiScale);
+            float pillW = (maxBarW - 7.0f * tGap) / 8.0f;
+            float tx = (w - maxBarW) * 0.5f;
             for (int c = 0; c < 8; c++) {
-                float ty = railTopY + 14.0f * uiScale + c * (34.0f * uiScale);
-                float th = 30.0f * uiScale;
-                bool isSel = (mWarpCategoryIndex == c);
-                drawNavPillBg(ty, th, isSel);
-                if (isSel) {
-                    drawStar(navX0 + 18.0f * uiScale, ty + th * 0.5f, 6.2f * uiScale, cGold, animPhase * 0.6f);
-                } else {
-                    drawSparkle(navX0 + 18.0f * uiScale, ty + th * 0.5f, 4.8f * uiScale, sc(rgba(0.86f, 0.92f, 1.00f, 0.68f)), 0.0f);
-                }
-                drawText(kCategoryNames[c], navX0 + 32.0f * uiScale, ty + 20.0f * uiScale, 0.32f * uiScale, isSel ? cTextPrimary : cTextSecondary, 0);
-                pushFixedHit(navX0, ty, navX1, ty + th, HIT_WARP_CAT, c);
-            }
-
-            // Selected Galaxy & Launch Star Beacon Card pinned at bottom of Left Rail
-            float launchTop = railBotY - 96.0f * uiScale;
-            if (launchTop > railTopY + 14.0f * uiScale + 8 * 34.0f * uiScale + 8.0f * uiScale) {
-                if (!drawSmgWindow(navX0, launchTop, navX1, railBotY - 12.0f * uiScale, smg_ui::TEX_SYS_WINDOW,
-                                   sc(rgba(0.55f, 0.88f, 1.00f, 0.90f)), sc(rgba(0.025f, 0.165f, 0.245f, 0.88f)), 1.0f, true, 14.0f * uiScale)) {
-                    drawRoundRect(navX0, launchTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.95f, 0.98f, 1.00f, 0.52f)));
-                    drawRoundRect(navX0 + 1.4f * uiScale, launchTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.78f)));
-                }
-                drawText("DESTINATION", navX0 + 10.0f * uiScale, launchTop + 17.0f * uiScale, 0.22f * uiScale, cGold, 0);
-                drawText(kGalaxies[mWarpSelectedGalaxy].displayName, navX0 + 10.0f * uiScale, launchTop + 33.0f * uiScale, 0.27f * uiScale, cTextPrimary, 0);
-                char btnLbl[32];
-                snprintf(btnLbl, sizeof(btnLbl), "LAUNCH STAR %d", mWarpSelectedScenario);
-                drawGlossyBtn(navX0 + 6.0f * uiScale, launchTop + 42.0f * uiScale, navX1 - 6.0f * uiScale, railBotY - 18.0f * uiScale, 18.0f * uiScale,
-                              rgba(1.00f, 0.90f, 0.36f, 0.98f), rgba(0.98f, 0.78f, 0.18f, 0.98f),
-                              btnLbl, rgba(0.22f, 0.14f, 0.02f, 1.0f), 0.30f);
-                pushFixedHit(navX0 + 6.0f * uiScale, launchTop + 42.0f * uiScale, navX1 - 6.0f * uiScale, railBotY - 18.0f * uiScale, HIT_WARP_LAUNCH);
+                float px0 = tx + c * (pillW + tGap);
+                bool sel = (mWarpCategoryIndex == c);
+                drawPillLabelBtn(px0, ty0, px0 + pillW, ty0 + th, kCategoryNames[c], sel,
+                                 sel ? rgba(1, 1, 1, 0.95f) : cRimBlue,
+                                 sel ? cBlue : rgba(1, 1, 1, 0.96f),
+                                 sel ? rgba(1, 1, 1, 1.0f) : rgba(0.27f, 0.31f, 0.36f, 1.0f), 0.31f);
+                pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale, HIT_WARP_CAT, c);
             }
         } else if (mInstallerMode != 0) {
-            const char* instTitles[2] = { "Game Setup", "Riivolution" };
-            const char* instSubs[2]   = { "Disc / Folder Cooker", "XML Mods & Options" };
+            const char* iLbl[2] = { "Game Setup", "Mod Studio" };
+            float pillW = 152.0f * uiScale, tGap = 12.0f * uiScale;
+            float tx = (w - (pillW * 2.0f + tGap)) * 0.5f;
             for (int t = 0; t < 2; t++) {
-                float ty = railTopY + 14.0f * uiScale + t * (53.0f * uiScale);
-                float th = 46.0f * uiScale;
-                bool isSel = (mInstallerMode == (t + 1));
-                drawNavPillBg(ty, th, isSel);
-                if (isSel) {
-                    drawStar(navX0 + 21.0f * uiScale, ty + th * 0.5f, 8.2f * uiScale, cGold, sinf(animPhase * 1.6f) * 0.14f);
-                } else {
-                    drawSparkle(navX0 + 21.0f * uiScale, ty + th * 0.5f, 5.8f * uiScale, sc(rgba(0.86f, 0.92f, 1.00f, 0.72f)), 0.0f);
-                }
-                drawText(instTitles[t], navX0 + 37.0f * uiScale, ty + 22.0f * uiScale, 0.34f * uiScale, sc(rgba(0,0,0,0.42f)), 0);
-                drawText(instTitles[t], navX0 + 36.0f * uiScale, ty + 21.0f * uiScale, 0.34f * uiScale, isSel ? cTextPrimary : sc(rgba(0.92f, 0.95f, 1.0f, 0.94f)), 0);
-                drawText(instSubs[t], navX0 + 36.0f * uiScale, ty + 36.0f * uiScale, 0.22f * uiScale, isSel ? rgba(0.90f, 0.97f, 1.0f, 0.96f * oa) : cTextSecondary, 0);
-                pushFixedHit(navX0, ty, navX1, ty + th, HIT_INST_MODE, t + 1);
+                float px0 = tx + t * (pillW + tGap);
+                bool sel = (mInstallerMode == t + 1);
+                drawPillLabelBtn(px0, ty0, px0 + pillW, ty0 + th, iLbl[t], sel,
+                                 sel ? rgba(1, 1, 1, 0.95f) : cRimBlue,
+                                 sel ? cBlue : rgba(1, 1, 1, 0.96f),
+                                 sel ? rgba(1, 1, 1, 1.0f) : rgba(0.27f, 0.31f, 0.36f, 1.0f), 0.36f);
+                pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale, HIT_INST_MODE, t + 1);
             }
-
-            float backBtnY = railTopY + 14.0f * uiScale + 2 * (53.0f * uiScale) + 12.0f * uiScale;
-            drawGlossyBtn(navX0, backBtnY, navX1, backBtnY + 42.0f * uiScale, 21.0f * uiScale,
-                          rgba(0.95f, 0.98f, 1.00f, 0.92f), rgba(0.92f, 0.95f, 0.99f, 0.96f),
-                          "< Settings Menu", rgba(0.12f, 0.17f, 0.26f, 1.0f), 0.30f);
-            pushFixedHit(navX0, backBtnY, navX1, backBtnY + 42.0f * uiScale, HIT_INST_BACK);
         } else {
-            const char* tabTitles[5];
-            const char* tabSubs[5];
+            const char* tabLbls[5];
             if (mPlusEdition) {
-                tabTitles[0] = "Controls";       tabSubs[0] = "HUD, Sticks & Pointer";
-                tabTitles[1] = "Display & FPS";  tabSubs[1] = "Resolution & Limiter";
-                tabTitles[2] = "Cosmic Mods";    tabSubs[2] = "Cheats, Riivolution & Warp";
-                tabTitles[3] = "Netplay";        tabSubs[3] = "Co-op & Co-Star Room";
-                tabTitles[4] = "System";         tabSubs[4] = "Riivolution, Lang & Log";
+                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "Mods"; tabLbls[3] = "Netplay"; tabLbls[4] = "System";
             } else {
-                tabTitles[0] = "Controls";       tabSubs[0] = "HUD, Sticks & Pointer";
-                tabTitles[1] = "Display & FPS";  tabSubs[1] = "Resolution & Limiter";
-                tabTitles[2] = "System";         tabSubs[2] = "Dump, Mods, Lang & Log";
+                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "System";
             }
-
+            float pillW = 126.0f * uiScale, tGap = 10.0f * uiScale;
+            float totalW = numTabs * pillW + (numTabs - 1) * tGap;
+            float tx = (w - totalW) * 0.5f;
             for (int t = 0; t < numTabs; t++) {
-                float ty = railTopY + 14.0f * uiScale + t * (53.0f * uiScale);
-                float th = 46.0f * uiScale;
-                bool isSel = (mSettingsTab == t);
-                drawNavPillBg(ty, th, isSel);
-                smg_ui::TexId tabIcon = smg_ui::TEX_ICON_HAND_STAR;
-                if (t == 0) tabIcon = smg_ui::TEX_ICON_HAND_STAR;
-                else if (t == 1) tabIcon = smg_ui::TEX_ICON_STAR_PIECE;
-                else if (mPlusEdition && t == 2) tabIcon = smg_ui::TEX_ICON_GET_STAR;
-                else if (mPlusEdition && t == 3) tabIcon = smg_ui::TEX_ICON_MAP;
-                else tabIcon = smg_ui::TEX_ICON_LETTER;
-                if (!drawSmgIcon(tabIcon, navX0 + 21.0f * uiScale, ty + th * 0.5f, isSel ? 20.0f * uiScale : 17.0f * uiScale, oa,
-                                 isSel ? rgba(0.05f, 0.35f, 0.72f, 1.0f) : rgba(0.0f, 0.45f, 0.75f, 1.0f),
-                                 isSel ? rgba(1.0f, 1.0f, 1.0f, 1.0f) : rgba(0.75f, 0.90f, 1.0f, 1.0f))) {
-                    if (isSel) drawStar(navX0 + 21.0f * uiScale, ty + th * 0.5f, 8.4f * uiScale, cGold, sinf(animPhase * 1.6f) * 0.14f);
-                    else drawSparkle(navX0 + 21.0f * uiScale, ty + th * 0.5f, 5.8f * uiScale, sc(rgba(0.86f, 0.92f, 1.00f, 0.72f)), 0.0f);
+                float px0 = tx + t * (pillW + tGap);
+                bool sel = (mSettingsTab == t);
+                drawPillLabelBtn(px0, ty0, px0 + pillW, ty0 + th, tabLbls[t], sel,
+                                 sel ? rgba(1, 1, 1, 0.95f) : cRimBlue,
+                                 sel ? cBlue : rgba(1, 1, 1, 0.96f),
+                                 sel ? rgba(1, 1, 1, 1.0f) : rgba(0.27f, 0.31f, 0.36f, 1.0f), 0.37f);
+                pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale, HIT_TAB, t);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // C. Fixed Bottom Cerulean Stagebase Band (Real SMG Icons & Counters!)
+        // ---------------------------------------------------------
+        float botY = h - botBarH;
+        drawRoundRect(0.0f, deckBotY, w, botY, 0.0f, rgba(0.05f, 0.13f, 0.22f, 0.85f * oa));
+        drawRoundRect(0.0f, botY, w, h, 0.0f, cStageBand);
+        drawRoundRect(0.0f, botY - 2.0f * uiScale, w, botY, 0.0f, cStageLine);
+
+        if (liveHud.inGame) {
+            bool isLuigi = mPlusEdition && (mSettings.playerCharacter != 0);
+            smg_ui::TexId icons[4] = {
+                smg_ui::TEX_ICON_STAR,
+                isLuigi ? smg_ui::TEX_ICON_LUIGI : smg_ui::TEX_ICON_MARIO,
+                smg_ui::TEX_ICON_COIN,
+                smg_ui::TEX_ICON_STAR_PIECE
+            };
+            int vals[4] = { liveHud.stars, liveHud.lives, liveHud.coins, liveHud.starPieces };
+            float span = std::min(w - 80.0f * uiScale, 760.0f * uiScale);
+            float xStart = (w - span) * 0.5f + span * 0.125f;
+            float step = span * 0.25f;
+            float iy = botY + botBarH * 0.5f;
+            for (int i = 0; i < 4; i++) {
+                float ix = xStart + i * step - 20.0f * uiScale;
+                if (!drawSmgIcon(icons[i], ix, iy, 28.0f * uiScale, oa)) {
+                    drawStar(ix, iy, 10.0f * uiScale, rgba(1, 0.86f, 0.22f, oa), 0.0f);
                 }
-                drawText(tabTitles[t], navX0 + 37.0f * uiScale, ty + 22.0f * uiScale, 0.34f * uiScale, sc(rgba(0,0,0,0.42f)), 0);
-                drawText(tabTitles[t], navX0 + 36.0f * uiScale, ty + 21.0f * uiScale, 0.34f * uiScale, isSel ? cTextPrimary : sc(rgba(0.92f, 0.95f, 1.0f, 0.94f)), 0);
-                drawText(tabSubs[t], navX0 + 36.0f * uiScale, ty + 36.0f * uiScale, 0.22f * uiScale, isSel ? rgba(0.90f, 0.97f, 1.0f, 0.96f * oa) : cTextSecondary, 0);
-                pushFixedHit(navX0, ty, navX1, ty + th, HIT_TAB, t);
+                char cBuf[24];
+                snprintf(cBuf, sizeof(cBuf), "x %d", vals[i]);
+                drawText(cBuf, ix + 22.0f * uiScale, iy + 8.0f * uiScale + 1.5f * uiScale, 0.42f * uiScale, rgba(0, 0, 0, 0.36f * oa), 0);
+                drawText(cBuf, ix + 22.0f * uiScale, iy + 8.0f * uiScale, 0.42f * uiScale, rgba(1, 1, 1, oa), 0);
             }
-
-            // Authentic In-Game SMG Return Action Pill (Back to Observatory / Return to Title)
-            float tabsBottom = railTopY + 14.0f * uiScale + numTabs * (53.0f * uiScale);
-            if (liveHud.inGame && railBotY - tabsBottom > 58.0f * uiScale) {
-                float retY = tabsBottom + 12.0f * uiScale;
-                const char* retLbl = liveHud.isObservatory ? "Return to Title" : "To Observatory";
-                drawGlossyBtn(navX0, retY, navX1, retY + 42.0f * uiScale, 21.0f * uiScale,
-                              rgba(0.95f, 0.98f, 1.00f, 0.92f), rgba(0.92f, 0.95f, 0.99f, 0.96f),
-                              retLbl, rgba(0.12f, 0.17f, 0.26f, 1.0f), 0.31f);
-                pushFixedHit(navX0, retY, navX1, retY + 42.0f * uiScale, HIT_GAME_RETURN_ASTRO);
-            }
-
-            // Compact SMG Frosted Status Badge pinned at bottom of rail
-            float teleTop = railBotY - 102.0f * uiScale;
-            float minClear = tabsBottom + (liveHud.inGame ? 64.0f : 12.0f) * uiScale;
-            if (teleTop > minClear) {
-                if (!drawSmgWindow(navX0, teleTop, navX1, railBotY - 12.0f * uiScale, smg_ui::TEX_SYS_WINDOW,
-                                   sc(rgba(0.45f, 0.84f, 1.00f, 0.86f)), sc(rgba(0.025f, 0.165f, 0.245f, 0.86f)), 1.0f, true, 14.0f * uiScale)) {
-                    drawRoundRect(navX0, teleTop + 2.0f * uiScale, navX1, railBotY - 10.0f * uiScale, 16.0f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.24f)));
-                    drawRoundRect(navX0, teleTop, navX1, railBotY - 12.0f * uiScale, 16.0f * uiScale, sc(rgba(0.90f, 0.94f, 1.00f, 0.42f)));
-                    drawRoundRect(navX0 + 1.4f * uiScale, teleTop + 1.4f * uiScale, navX1 - 1.4f * uiScale, railBotY - 13.4f * uiScale, 14.6f * uiScale, sc(rgba(0.05f, 0.08f, 0.13f, 0.72f)));
-                }
-
-                char fpsLine[40];
-                if (mDisplayedFps >= 0) snprintf(fpsLine, sizeof(fpsLine), "%d / %d FPS", mDisplayedFps, std::max(30, std::min(60, mSettings.fpsLimit)));
-                else snprintf(fpsLine, sizeof(fpsLine), "%d Hz Cap", std::max(30, std::min(60, mSettings.fpsLimit)));
-                drawText(fpsLine, navX0 + 12.0f * uiScale, teleTop + 24.0f * uiScale, 0.28f * uiScale, cGold, 0);
-
-                static const char* kShortRes[5] = { "720p HD", "900p HD+", "1080p FHD", "Ultra Native", "480p Wii" };
-                int gp = std::max(0, std::min(4, mSettings.graphicsPreset));
-                char resLine[40];
-                snprintf(resLine, sizeof(resLine), "Res: %s", kShortRes[gp]);
-                drawText(resLine, navX0 + 12.0f * uiScale, teleTop + 46.0f * uiScale, 0.25f * uiScale, cTextPrimary, 0);
-
-                const char* heroLine = mPlusEdition ? ((mSettings.playerCharacter != 0) ? "Hero: Luigi" : "Hero: Mario")
-                                                    : (mSettings.hdUiTextures ? "HUD: HD Upscaled" : "HUD: Wii Classic");
-                drawText(heroLine, navX0 + 12.0f * uiScale, teleTop + 67.0f * uiScale, 0.24f * uiScale, cTextSecondary, 0);
-            }
+        } else {
+            const char* foot = mPlusEdition ? "GalaxyMobile+ v0.7.8" : "GalaxyMobile v0.7.8";
+            drawText(foot, w * 0.5f, botY + botBarH * 0.5f + 6.5f * uiScale, 0.36f * uiScale, rgba(0.88f, 0.96f, 1.0f, 0.90f * oa), 1);
         }
     }
 

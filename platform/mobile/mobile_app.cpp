@@ -1370,7 +1370,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
 
             // Ensure viewport is full window for mobile UI overlay
             glViewport(0, 0, a.screenWidth, a.screenHeight);
-            mobile_ui::get().render(a.screenWidth, a.screenHeight);
+            mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
 
             eglSwapBuffers(a.display, a.surface);
         } else {
@@ -1387,7 +1387,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                 glDepthMask(GL_TRUE);
                 glClearColor(0.04f, 0.05f, 0.10f, 1.0f);  // Galaxy deep blue
                 glClear(GL_COLOR_BUFFER_BIT);
-                mobile_ui::get().render(a.screenWidth, a.screenHeight);
+                mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
                 eglSwapBuffers(a.display, a.surface);
                 nextPollTimeoutMs = 16;
             } else if (mobile_ui::get().isSettingsOpen() || mobile_ui::get().needsRedraw()) {
@@ -1407,7 +1407,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                     presentGameImage(a);
                 }
                 glViewport(0, 0, a.screenWidth, a.screenHeight);
-                mobile_ui::get().render(a.screenWidth, a.screenHeight);
+                mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
                 eglSwapBuffers(a.display, a.surface);
             } else {
                 if (fpsLimit < 60 && !frameDue && a.nextRenderFrameNs > nowRenderNs) {

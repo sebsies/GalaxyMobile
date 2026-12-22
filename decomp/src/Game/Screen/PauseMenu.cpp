@@ -17,6 +17,13 @@
 
 namespace {
     const s32 cBackSequenceFadeFrame = 90;
+#ifdef TARGET_PC
+    // Shift the two native PauseMenu buttons neatly upward and scale uniformly (0.80x)
+    // so a matching 3rd row ("Settings" / "Settings | Warp") fits symmetrically in the
+    // open center gap (+77 .. -123) between PicStagebase and PicStagebase1.
+    const TVec2f cBackUpOffset(0.0f, 31.0f);
+    const TVec2f cBackDownOffset(0.0f, 62.0f);
+#endif
 
     bool isInvalidBackAstroDome() {
         return !MR::isOnGameEventFlagUseAstroDome() || (MR::isStageAstroLocation() && !MR::isEqualStageName("HeavensDoorGalaxy"));
@@ -70,6 +77,14 @@ void PauseMenu::init(const JMapInfoIter& rIter) {
 
     _24 = new ButtonPaneController(this, "NBackDown", "BoxButton2", 0, true);
     _24->_22 = false;
+#ifdef TARGET_PC
+    MR::setFollowPos(&cBackUpOffset, this, "NBackUp");
+    MR::setFollowTypeAdd(this, "NBackUp");
+    MR::setFollowPos(&cBackDownOffset, this, "NBackDown");
+    MR::setFollowTypeAdd(this, "NBackDown");
+    MR::setPaneScale(this, 0.80f, 0.80f, "BackUp");
+    MR::setPaneScale(this, 0.80f, 0.80f, "BackDown");
+#endif
 
     MR::setTextBoxGameMessageRecursive(this, "NBackDown", ::isInvalidBackAstroDome() ? "PauseMenu_ButtonEndGame" : "PauseMenu_ButtonBackAstroDome");
 
@@ -197,7 +212,9 @@ void PauseMenu::control() {
 
     mStageTitleOffset.y = 39.0f;
 #ifdef TARGET_PC
-    // The VR layer shows its settings panel while the buttons take input.
+    MR::setPaneScale(this, 0.80f, 0.80f, "BackUp");
+    MR::setPaneScale(this, 0.80f, 0.80f, "BackDown");
+    // The VR/mobile layer shows its matching 3rd-row Settings button while the buttons take input.
     port_vr_pause_menu(isNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting)));
 #endif
 }

@@ -77,7 +77,7 @@ public:
                      int screenW, int screenH, int vpX, int vpY, int vpW, int vpH);
 
     // Render the overlay (touch controls + settings menu)
-    void render(int screenW, int screenH);
+    void render(int screenW, int screenH, int vpX = 0, int vpY = 0, int vpW = 0, int vpH = 0);
 
     bool needsRedraw();
     bool isSettingsOpen() const { return mSettingsOpen || mDrawerAnim > 0.01f; }
@@ -196,6 +196,8 @@ private:
     int64_t mMenuClickStartNs = 0;
     int64_t mMenuClickEndNs = 0;
     uint32_t mMenuClickMask = 0;
+    float mPauseBtnAnim = 0.0f;
+    float mTitleBtnAnim = 0.0f;
     int mLastMenuMode = -999;
 
     // Virtual Stick State

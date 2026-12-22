@@ -596,8 +596,6 @@ bool AssetPack::loadAll() {
 
     // messagefont26: 9x31=279 glyphs/sheet -> sheets 0..1 cover ASCII + Latin-1
     loadFont(FONT_MSG, "messagefont26.brfnt", 2);
-    // menufont64: 1x16=16 glyphs/sheet -> sheets 0..6 cover ASCII + accented Latin
-    loadFont(FONT_MENU, "menufont64.brfnt", 7);
     // numberfont: 1x3=3 glyphs/sheet -> 4 sheets cover space + '0'..'9'
     loadFont(FONT_NUM, "numberfont.brfnt", 4);
 
