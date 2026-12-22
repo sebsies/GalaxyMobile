@@ -114,6 +114,7 @@ struct alignas(16) EyeBlock {
     float vrEyePos[4];       // the eye in game view space (lights at the camera move there)
     float vrStereo[4];       // the stereo pair's shift (see gpu::EyeView::stereo)
     float vrStereo2[4];      // x: the pointer cursor's shift, y: 1 = the cursor goes with the HUD (gpu::EyeView::pointer)
+    float hudScale[4];       // x: horizontal scale for centered-ortho HUD draws in fullscreen ultrawide mode
 };
 
 }  // namespace gpu

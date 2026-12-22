@@ -34,6 +34,7 @@ layout(std140, binding = 4) uniform EyeBlock {
     vec4 vrEyePos;
     vec4 vrStereo;
     vec4 vrStereo2;
+    vec4 hudScale;
 };
 )";
 
@@ -308,6 +309,10 @@ std::string genVertexShader(const ShaderUid& u, bool useVertexTextures) {
     o.w("    if (stereoDraw) c.x += vrStereo.x * min(((FETCH_REC(rb + %uu) & 2u) != 0u ? 0.0 : vrStereo.y) - c.w, vrStereo.z * c.w);\n",
         (unsigned)kRecFlags);
     if (u.hud) {
+        // Fullscreen ultrawide: scale centered-ortho HUD draws horizontally to
+        // preserve their intended aspect ratio without clipping the viewport so
+        // wide backgrounds, bands, dimmers, and wipes reach the screen edges.
+        o.w("    if (vrFlags.x == 0 && (FETCH_REC(rb + %uu) & 8u) != 0u) c.x *= hudScale.x;\n", (unsigned)kRecFlags);
         // The HUD of a stereo pair: shifted as a whole (it floats before
         // the screen, in front of the scene it is drawn over) and widened by
         // as much, so what covers the whole picture (a fade) still does.

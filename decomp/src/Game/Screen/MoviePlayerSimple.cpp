@@ -84,6 +84,19 @@ void MoviePlayerSimple::draw() const {
         } else {
             frameBufferWidth = 832;
         }
+#ifdef TARGET_PC
+        if (port_is_fullscreen_aspect()) {
+            const f32 disp = port_get_display_aspect();
+            const f32 hud = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+            if (disp > hud + 0.01f) {
+                GXColor black = {0, 0, 0, 255};
+                GXSetColorUpdate(GX_TRUE);
+                GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_NOOP);
+                MR::fillScreen(black);
+                frameBufferWidth = static_cast< u32 >(MR::getFrameBufferWidth() * (hud / disp) + 0.5f);
+            }
+        }
+#endif
 
         u32 ySize = mMovie->mVideoInfo.ySize;
         u32 v4 = (MR::getFrameBufferWidth() - frameBufferWidth) / 2;

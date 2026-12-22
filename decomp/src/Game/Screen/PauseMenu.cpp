@@ -17,6 +17,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #ifdef TARGET_PC
 #include <nw4r/lyt/pane.h>
+#include <nw4r/lyt/textBox.h>
 #endif
 
 #ifdef TARGET_PC
@@ -56,6 +57,32 @@ namespace {
             pPane->mTranslate.x = x;
             pPane->mTranslate.y = y;
         }
+    }
+
+    void allocTextBoxesRecursive(nw4r::lyt::Pane* pPane, u16 minChars) {
+        if (nw4r::lyt::TextBox* pTb = nw4r::ut::DynamicCast< nw4r::lyt::TextBox* >(pPane)) {
+            pTb->AllocStringBuffer(minChars);
+        }
+        for (nw4r::lyt::PaneList::Iterator it = pPane->GetChildList().GetBeginIter(); it != pPane->GetChildList().GetEndIter(); ++it) {
+            allocTextBoxesRecursive(&*it, minChars);
+        }
+    }
+
+    void setExtraButtonLabel(LayoutActor* pActor, const char* pPaneName, const wchar_t* pLabel) {
+        nw4r::lyt::Pane* pPane = pActor->getLayoutManager()->getPane(pPaneName);
+        if (pPane == nullptr || pLabel == nullptr) {
+            return;
+        }
+        u16 len = 0;
+        while (pLabel[len] != L'\0') {
+            len++;
+        }
+        u16 needed = len + 8;
+        if (needed < 32) {
+            needed = 32;
+        }
+        allocTextBoxesRecursive(pPane, needed);
+        MR::setTextBoxMessageRecursive(pActor, pPaneName, pLabel);
     }
 
     void setPanePosX(LayoutActor* pActor, const char* pName, f32 x) {
@@ -107,12 +134,12 @@ namespace {
 
             mBtnSettings = new ButtonPaneController(this, "NBackUp", "BoxButton1", 0, true);
             mBtnSettings->_22 = false;
-            MR::setTextBoxMessageRecursive(this, "NBackUp", L"Settings");
+            setExtraButtonLabel(this, "NBackUp", L"Settings");
 
             if (port_is_plus_edition()) {
                 mBtnWarp = new ButtonPaneController(this, "NBackDown", "BoxButton2", 0, true);
                 mBtnWarp->_22 = false;
-                MR::setTextBoxMessageRecursive(this, "NBackDown", L"Warp");
+                setExtraButtonLabel(this, "NBackDown", L"Warp");
                 narrowButtonPane(this, "1");
                 narrowButtonPane(this, "2");
                 setPanePosXY(this, "BackUp", -cExtraPlusLocalX, cExtraRowLocalY);

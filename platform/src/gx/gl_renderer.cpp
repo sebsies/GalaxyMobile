@@ -281,7 +281,7 @@ struct Builder {
     u32 appendRows(const float* src, int n, int stride);
     u32 addState(const float* data, size_t vec4s);
     void invalidateXf(u32 a0, u32 a1);
-    u32 drawRecord(bool useVr, bool sky, bool pointer, bool dualTex, u32 numTexGens);
+    u32 drawRecord(bool useVr, bool sky, bool pointer, bool hudSafe, bool dualTex, u32 numTexGens);
     void appendIndices(u32 kind, u32 base, u32 count);
     void fillLights(LightState& b);
     void fillProj(ProjState& b);
@@ -1078,7 +1078,7 @@ void Builder::invalidateXf(u32 a0, u32 a1) {
 }
 
 // The draw record for the current register state.
-u32 Builder::drawRecord(bool useVr, bool sky, bool pointer, bool dualTex, u32 numTexGens) {
+u32 Builder::drawRecord(bool useVr, bool sky, bool pointer, bool hudSafe, bool dualTex, u32 numTexGens) {
     u32 rec[kRecWords];
     memset(rec, 0, sizeof(rec));
     for (int i = 0; i < 22; i++) {
@@ -1116,7 +1116,7 @@ u32 Builder::drawRecord(bool useVr, bool sky, bool pointer, bool dualTex, u32 nu
     rec[kRecPixel] = pixBase;
     rec[kRecMtxIdxA] = xfRegs[0x18];
     rec[kRecMtxIdxB] = xfRegs[0x19];
-    rec[kRecFlags] = (useVr ? 1u : 0u) | (useVr && sky ? 2u : 0u) | (pointer ? 4u : 0u);
+    rec[kRecFlags] = (useVr ? 1u : 0u) | (useVr && sky ? 2u : 0u) | (pointer ? 4u : 0u) | (hudSafe ? 8u : 0u);
     size_t n = recs.size();
     if (n >= kRecWords && memcmp(&recs[n - kRecWords], rec, sizeof(rec)) == 0) {
         return (u32)(n / kRecWords) - 1;
@@ -1541,7 +1541,7 @@ void Builder::build(std::shared_ptr<const Frame> frame, Prepared& out) {
                 it.texMode1[t] = used ? bp[m0[t] + 4] : 0;
             }
 
-            u32 rec = drawRecord(it.useVr, inSky, inPointer, uid.dualTex != 0, uid.numTexGens);
+            u32 rec = drawRecord(it.useVr, inSky, inPointer, it.hudSafe, uid.dualTex != 0, uid.numTexGens);
             u32 firstOrdinal = ordinal;
             ordinal += count;
             vtxRec.insert(vtxRec.end(), count, rec);
@@ -2003,6 +2003,11 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
     EyeBlock eb;
     memset(&eb, 0, sizeof(eb));
     eb.vrFlags[1] = port_is_hd_ui_enabled() ? 1 : 0;
+    const float efbTargetAspect = (efb.height > 0) ? ((float)efb.width / (float)efb.height) : (16.0f / 9.0f);
+    const float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+    const bool widenHud = !eye && port_is_fullscreen_aspect() && (efbTargetAspect > hudAspect + 0.01f);
+    eb.hudScale[0] = widenHud ? (hudAspect / efbTargetAspect) : 1.0f;
+    eb.hudScale[1] = 1.0f;
     // A VR eye, as opposed to a flat replay or one of its stereo pair.
     bool vrEye = eye && !eye->flatStereo;
     if (vrEye) {
@@ -2333,8 +2338,7 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         } else {
             int vx, vw, sx, sr;
             float targetAspect = (float)t.width / (float)t.height;
-            const float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
-            if (it.hudSafe && targetAspect > hudAspect + 0.01f) {
+            if (it.hudSafe && !widenHud && targetAspect > hudAspect + 0.01f) {
                 float hudW = (float)t.height * hudAspect;
                 float hudOfsX = ((float)t.width - hudW) * 0.5f;
                 float hudFx = hudW / (float)nativeW;

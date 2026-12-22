@@ -61,6 +61,70 @@ namespace {
         "16x9",
         "Replace",
     };
+
+#ifdef TARGET_PC
+    f32 getFullscreenWidenX() {
+        if (!port_is_fullscreen_aspect()) {
+            return 1.0f;
+        }
+        const f32 disp = port_get_display_aspect();
+        const f32 hud = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+        return (disp > hud + 0.01f) ? (disp / hud) : 1.0f;
+    }
+
+    struct FullscreenPaneRule {
+        const char* layout;
+        const char* pane;
+        bool centerX;
+    };
+
+    const FullscreenPaneRule kFullscreenPanes[] = {
+        {"PauseMenu", "BG", true},
+        {"PauseMenu", "PicStagebase", false},
+        {"PauseMenu", "PicStagebase1", false},
+        {"PrologueDemo", "Base", false},
+        {"PrologueDemo", "Fade", false},
+        {"PictureBook", "Base", false},
+        {"PictureBook", "PicToneDown", false},
+        {"CinemaFrame", "FrameU", false},
+        {"CinemaFrame", "FrameD", false},
+        {"PrologueStarSteward", "FrameUp", false},
+        {"PrologueStarSteward", "FrameDown", false},
+        {"PrologueStarSteward", "FadeOut", false},
+        {"CometScreenFilter", "PicRedComet", false},
+        {"CometScreenFilter", "PicBlueComet", false},
+        {"CometScreenFilter", "PicYellowComet", false},
+        {"CometScreenFilter", "PicPurpleComet", false},
+        {"CometScreenFilter", "PicWhiteComet", false},
+        {"ScenarioSelect", "BG", false},
+        {"ScenarioSelect", "FrameU", false},
+        {"ScenarioSelect", "FrameD", false},
+        {"AllStarList", "PicBG", false},
+        {"AllStarList", "PicBelt1", false},
+        {"AllStarList", "PicBelt2", false},
+        {"AllStarList", "PicBelt3", false},
+        {"AllStarList", "PicBelt4Base", false},
+        {"AllStarList", "PicTitleBase", false},
+        {"AllStarList", "PicButtonbase", false},
+        {"GalaxyDetail", "BG", false},
+        {"GameOver", "Color", false},
+        {"LuigiLetter", "BG", false},
+        {"PeachLetter", "BG", false},
+        {"MiiSelect", "BG", false},
+        {"P2Manual", "BG", false},
+        {"RetryButton", "BG", false},
+        {"SysInfoWindow", "BG", false},
+        {"SysInfoWindowMini", "BG", false},
+        {"SysPALInfo", "BG", false},
+        {"MapGalaxyBg", "PicSmoke", false},
+        {"MapGalaxyBg", "PicStar", false},
+        {"MapGalaxyBg", "PicGrid", false},
+        {"MapTitle", "PicTitle", false},
+        {"StaffRollPicture", "PicBG", false},
+        {"StaffRollTitle", "PicFlash", false},
+        {"TitleLogo", "PicFlash", false},
+    };
+#endif
 }  // namespace
 
 namespace {
@@ -212,6 +276,33 @@ void LayoutManager::draw() const {
 
     MR::setupDrawForNW4RLayout(1.0f, true);
     mLayout->Draw(mDrawInfo);
+#ifdef TARGET_PC
+    if (mLayoutName != nullptr && strcmp(mLayoutName, "Telescope") == 0) {
+        const f32 widenX = ::getFullscreenWidenX();
+        if (widenX > 1.001f) {
+            const s32 fbW = MR::getFrameBufferWidth();
+            const s32 fbH = MR::getScreenHeight();
+            const s32 barW = static_cast< s32 >(fbW * (1.0f - 1.0f / widenX) * 0.5f) + 2;
+            if (barW > 0) {
+                GXColor black = {0, 0, 0, 255};
+                GXSetColorUpdate(GX_TRUE);
+                GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_NOOP);
+                MR::fillScreenSetup(black);
+                TVec2s minL, maxL, minR, maxR;
+                minL.x = 0;
+                minL.y = 0;
+                maxL.x = static_cast< s16 >(barW);
+                maxL.y = static_cast< s16 >(fbH);
+                minR.x = static_cast< s16 >(fbW - barW);
+                minR.y = 0;
+                maxR.x = static_cast< s16 >(fbW);
+                maxR.y = static_cast< s16 >(fbH);
+                MR::fillScreenArea(minL, maxL);
+                MR::fillScreenArea(minR, maxR);
+            }
+        }
+    }
+#endif
 }
 
 void LayoutManager::addPaneCtrl(LayoutPaneCtrl* pPaneCtrl) {
@@ -498,6 +589,30 @@ void LayoutManager::calcAnimWithoutLocationAdjust(const nw4r::lyt::DrawInfo& rDr
     }
 
     mLayout->CalculateMtx(rDrawInfo);
+#ifdef TARGET_PC
+    if (mLayoutName != nullptr) {
+        const f32 widenX = ::getFullscreenWidenX();
+        if (widenX > 1.001f) {
+            const f32 widenScale = widenX * 1.02f;
+            for (u32 r = 0; r < ARRAY_SIZE(::kFullscreenPanes); r++) {
+                if (strcmp(mLayoutName, ::kFullscreenPanes[r].layout) != 0) {
+                    continue;
+                }
+                nw4r::lyt::Pane* pPane = findPaneByName(::kFullscreenPanes[r].pane);
+                if (pPane == nullptr) {
+                    continue;
+                }
+                if (::kFullscreenPanes[r].centerX) {
+                    pPane->mGlbMtx.m[0][3] = 0.0f;
+                }
+                pPane->mGlbMtx.m[0][0] *= widenScale;
+                pPane->mGlbMtx.m[0][1] *= widenScale;
+                pPane->mGlbMtx.m[0][2] *= widenScale;
+                pPane->mGlbMtx.m[0][3] *= widenScale;
+            }
+        }
+    }
+#endif
     for (u32 i = 0; i < mPaneCount; i++) {
         if (mPaneInfoList[i].mPaneCtrl != nullptr) {
             mPaneInfoList[i].mPaneCtrl->reflectFollowPos();
