@@ -1726,13 +1726,15 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             }
 
             // Ensure viewport is full window for mobile UI overlay
+            mobile_ui::get().setLoadingState(false);
             glViewport(0, 0, a.screenWidth, a.screenHeight);
             mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
 
             eglSwapBuffers(a.display, a.surface);
         } else {
             if (!r.hasFrame()) {
-                // Idle screen while waiting for the game to boot or submit frames
+                // Animated loading screen while waiting for the game to boot or submit frames
+                mobile_ui::get().setLoadingState(true);
                 (void)mobile_ui::get().needsRedraw();
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 glViewport(0, 0, a.screenWidth, a.screenHeight);
@@ -1742,12 +1744,13 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                 glDisable(GL_BLEND);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 glDepthMask(GL_TRUE);
-                glClearColor(0.04f, 0.05f, 0.10f, 1.0f);  // Galaxy deep blue
+                glClearColor(0.024f, 0.039f, 0.102f, 1.0f);  // Galaxy deep space
                 glClear(GL_COLOR_BUFFER_BIT);
                 mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
                 eglSwapBuffers(a.display, a.surface);
                 nextPollTimeoutMs = 16;
             } else if (mobile_ui::get().isSettingsOpen() || mobile_ui::get().needsRedraw()) {
+                mobile_ui::get().setLoadingState(false);
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 glViewport(0, 0, a.screenWidth, a.screenHeight);
                 glDisable(GL_SCISSOR_TEST);

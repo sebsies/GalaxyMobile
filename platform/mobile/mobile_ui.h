@@ -154,6 +154,7 @@ public:
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
     void setFps(float fps);
+    void setLoadingState(bool loading);
     void tickMenuTouch(PortPadState& pad, int screenW, int screenH);
     bool isInDirectMenuMode() const;
     void invalidateStatusCache() { mLastStatusProbeNs = 0; mLastCookerPollNs = 0; mDirty = true; }
@@ -328,6 +329,11 @@ private:
     // Performance overlay state
     float mCurrentFps = 0.0f;
     int mDisplayedFps = -1;
+
+    // Animated Boot / Loading Screen state
+    bool mIsLoading = true;
+    float mLoadingFade = 1.0f;
+    float mLoadingTime = 0.0f;
 
     // GL resources
     unsigned int mProg = 0;

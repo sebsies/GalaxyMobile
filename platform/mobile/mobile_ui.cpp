@@ -953,6 +953,9 @@ bool UIOverlay::needsRedraw() {
     if (mWarpMenuOpen && fabsf(mWarpScrollY - mWarpScrollTarget) > 0.5f) {
         return true;
     }
+    if (mIsLoading || mLoadingFade > 0.01f) {
+        return true;
+    }
     if (mSettingsOpen && mInstallerMode != 0) {
         return true;
     }
@@ -1256,6 +1259,16 @@ void UIOverlay::setFps(float fps) {
         if (mSettings.showFpsCounter) {
             mDirty = true;
         }
+    }
+}
+
+void UIOverlay::setLoadingState(bool loading) {
+    if (mIsLoading != loading) {
+        mIsLoading = loading;
+        mDirty = true;
+    }
+    if (loading) {
+        mDirty = true;
     }
 }
 
@@ -4291,6 +4304,168 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     1.0f, true, mEditResetPressed, false);
         drawText("Reset", rstX0 + btnW * 0.5f, btnY0 + btnH * 0.5f + 6.0f * uiScale,
                  0.38f * uiScale, rgba(0.28f, 0.32f, 0.38f, 1.0f), 1);
+    }
+
+    // -------------------------------------------------------------
+    // Animated Galaxy Boot / Loading Screen (smooth fade-out into game!)
+    // -------------------------------------------------------------
+    {
+        float tgtLoad = mIsLoading ? 1.0f : 0.0f;
+        if (mIsLoading) {
+            mLoadingFade = 1.0f;
+            mLoadingTime += dt;
+            mDirty = true;
+        } else if (mLoadingFade > 0.005f) {
+            mLoadingFade += (tgtLoad - mLoadingFade) * (1.0f - expf(-9.0f * dt));
+            if (mLoadingFade < 0.01f) mLoadingFade = 0.0f;
+            mLoadingTime += dt;
+            mDirty = true;
+        }
+    }
+
+    if (mLoadingFade > 0.01f) {
+        float la = std::max(0.0f, std::min(1.0f, mLoadingFade));
+        float t = mLoadingTime;
+        float cx = w * 0.5f;
+        float cy = h * 0.41f;
+
+        // 1. Deep cosmic sky gradient
+        addGradRect(0.0f, 0.0f, w, h,
+                    rgba(0.020f, 0.036f, 0.098f, la),
+                    rgba(0.048f, 0.096f, 0.215f, la));
+
+        // 2. Soft ambient nebula glow clouds (gentle slow breathe)
+        float nebPulse = 0.88f + 0.12f * sinf(t * 0.9f);
+        drawCircle(cx - 210.0f * uiScale + sinf(t * 0.35f) * 18.0f * uiScale, cy - 30.0f * uiScale,
+                   240.0f * uiScale, rgba(0.00f, 0.52f, 0.96f, 0.065f * nebPulse * la));
+        drawCircle(cx + 220.0f * uiScale + cosf(t * 0.30f) * 18.0f * uiScale, cy + 55.0f * uiScale,
+                   230.0f * uiScale, rgba(0.38f, 0.28f, 0.92f, 0.060f * nebPulse * la));
+        drawCircle(cx, cy, 130.0f * uiScale, rgba(0.06f, 0.62f, 1.00f, 0.085f * nebPulse * la));
+
+        // 3. Deterministic twinkling starfield with gentle horizontal drift
+        for (int i = 0; i < 34; i++) {
+            float h1 = fmodf(sinf((float)(i + 1) * 12.9898f) * 43758.5453f, 1.0f);
+            float h2 = fmodf(sinf((float)(i + 1) * 78.2330f) * 24634.6345f, 1.0f);
+            float h3 = fmodf(sinf((float)(i + 1) * 39.4250f) * 19283.4712f, 1.0f);
+            if (h1 < 0.0f) h1 += 1.0f;
+            if (h2 < 0.0f) h2 += 1.0f;
+            if (h3 < 0.0f) h3 += 1.0f;
+
+            float speed = 4.0f + h3 * 10.0f;
+            float sx = fmodf(h1 * w + t * speed, w);
+            if (sx < 0.0f) sx += w;
+            float sy = h2 * h;
+            float twinkle = 0.25f + 0.75f * (0.5f + 0.5f * sinf(t * (1.5f + h3 * 2.8f) + h1 * 18.0f));
+            float sr = (1.4f + h3 * 2.2f) * uiScale;
+            Color scCol = (i % 5 == 0) ? rgba(0.75f, 0.92f, 1.0f, twinkle * 0.75f * la)
+                        : (i % 7 == 0) ? rgba(1.0f, 0.95f, 0.72f, twinkle * 0.72f * la)
+                                       : rgba(1.0f, 1.0f, 1.0f, twinkle * 0.65f * la);
+            if (i % 6 == 0) {
+                drawSparkle(sx, sy, sr * 2.5f, scCol, t * 0.35f + h2 * 3.14f);
+            } else {
+                drawCircle(sx, sy, sr, scCol);
+            }
+        }
+
+        // 4. Centerpiece: Orbiting Star Bits & Glowing Golden Power Star
+        float bobY = sinf(t * 2.1f) * 6.0f * uiScale;
+        float starCy = cy + bobY;
+        float rOrb1 = 68.0f * uiScale;
+        float rOrb2 = 96.0f * uiScale;
+
+        drawRing(cx, cy, rOrb1, 0.965f, rgba(0.24f, 0.78f, 1.00f, 0.34f * la));
+        drawRing(cx, cy, rOrb2, 0.975f, rgba(0.55f, 0.85f, 1.00f, 0.20f * la));
+
+        // 5 colored Star Bits orbiting on the two rings
+        static const Color kBitCols[5] = {
+            { 1.00f, 0.88f, 0.22f, 1.0f }, // Gold
+            { 0.22f, 0.86f, 1.00f, 1.0f }, // Cyan
+            { 1.00f, 0.45f, 0.78f, 1.0f }, // Magenta
+            { 0.42f, 0.96f, 0.62f, 1.0f }, // Green
+            { 0.88f, 0.96f, 1.00f, 1.0f }, // Ice White
+        };
+        for (int b = 0; b < 5; b++) {
+            bool outer = (b >= 3);
+            float rad = outer ? rOrb2 : rOrb1;
+            float dir = outer ? -1.0f : 1.0f;
+            float spd = outer ? 1.15f : 1.65f;
+            float baseAng = outer ? ((b - 3) * 3.14159265f) : (b * 2.0943951f);
+            float ang = baseAng + t * spd * dir;
+            float bx = cx + cosf(ang) * rad;
+            float by = cy + sinf(ang) * rad * 0.56f; // subtle tilted 3D orbit perspective!
+            float depthAlpha = 0.55f + 0.45f * sinf(ang);
+            Color bc = kBitCols[b];
+            // Soft trailing glow dot
+            float tAng = ang - 0.22f * dir;
+            float tx = cx + cosf(tAng) * rad;
+            float ty = cy + sinf(tAng) * rad * 0.56f;
+            drawCircle(tx, ty, 3.2f * uiScale, rgba(bc.r, bc.g, bc.b, 0.28f * depthAlpha * la));
+            // Outer halo + crisp Star Bit core
+            drawCircle(bx, by, 9.0f * uiScale, rgba(bc.r, bc.g, bc.b, 0.24f * depthAlpha * la));
+            drawCircle(bx, by, 5.2f * uiScale, rgba(bc.r, bc.g, bc.b, 0.96f * depthAlpha * la));
+            drawCircle(bx - 1.2f * uiScale, by - 1.2f * uiScale, 1.8f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.85f * depthAlpha * la));
+        }
+
+        // Golden Power Star aura + rotating gentle sheen + crisp emblem
+        float starPulse = 1.0f + 0.055f * sinf(t * 3.0f);
+        float starR = 34.0f * uiScale * starPulse;
+        drawCircle(cx, starCy, starR * 1.65f, rgba(1.00f, 0.86f, 0.22f, 0.14f * la));
+        drawCircle(cx, starCy, starR * 1.22f, rgba(1.00f, 0.92f, 0.44f, 0.22f * la));
+        drawStar(cx, starCy + 2.5f * uiScale, starR * 1.04f, rgba(0.0f, 0.04f, 0.12f, 0.40f * la), sinf(t * 1.2f) * 0.08f);
+        drawStar(cx, starCy, starR, rgba(1.00f, 0.85f, 0.16f, 0.98f * la), sinf(t * 1.2f) * 0.08f);
+        drawStar(cx, starCy - 1.5f * uiScale, starR * 0.62f, rgba(1.00f, 0.97f, 0.72f, 0.88f * la), sinf(t * 1.2f) * 0.08f);
+
+        // Two delicate Luma sparkles near the Power Star
+        float sp1 = 0.4f + 0.6f * (0.5f + 0.5f * sinf(t * 3.4f));
+        float sp2 = 0.4f + 0.6f * (0.5f + 0.5f * sinf(t * 2.7f + 2.1f));
+        drawSparkle(cx + 42.0f * uiScale, starCy - 28.0f * uiScale, 10.0f * uiScale * sp1, rgba(1.0f, 0.97f, 0.72f, 0.90f * la), t * 0.8f);
+        drawSparkle(cx - 40.0f * uiScale, starCy + 20.0f * uiScale, 7.5f * uiScale * sp2, rgba(0.60f, 0.92f, 1.0f, 0.85f * la), -t * 0.9f);
+
+        // 5. Crisp GalaxyMobile(+) title + animated status text
+        const char* appTitle = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
+        float titleY = cy + 126.0f * uiScale;
+        drawText(appTitle, cx, titleY + 2.5f * uiScale, 0.66f * uiScale, rgba(0.0f, 0.05f, 0.14f, 0.55f * la), 1);
+        drawText(appTitle, cx, titleY, 0.66f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.98f * la), 1);
+
+        int dots = ((int)(t * 2.4f)) % 4;
+        const char* dotStr = (dots == 0) ? "" : (dots == 1) ? "." : (dots == 2) ? ".." : "...";
+        char statusBuf[48];
+        if (!mCachedHasData && mLastStatusProbeNs != 0) {
+            snprintf(statusBuf, sizeof(statusBuf), "Preparing Galaxy%s", dotStr);
+        } else {
+            snprintf(statusBuf, sizeof(statusBuf), "Loading%s", dotStr);
+        }
+        float subY = titleY + 34.0f * uiScale;
+        drawText(statusBuf, cx, subY, 0.36f * uiScale, rgba(0.62f, 0.86f, 1.0f, 0.88f * la), 1);
+
+        // 6. Slim indeterminate Wii sky-blue comet shimmer progress bar
+        float barW = 224.0f * uiScale;
+        float barH = 7.5f * uiScale;
+        float barX0 = cx - barW * 0.5f;
+        float barY0 = subY + 22.0f * uiScale;
+        float barR = barH * 0.5f;
+        drawRoundRect(barX0 - 1.5f * uiScale, barY0 - 1.5f * uiScale,
+                      barX0 + barW + 1.5f * uiScale, barY0 + barH + 1.5f * uiScale,
+                      barR + 1.5f * uiScale, rgba(0.28f, 0.78f, 1.0f, 0.45f * la));
+        drawRoundRect(barX0, barY0, barX0 + barW, barY0 + barH,
+                      barR, rgba(0.04f, 0.12f, 0.24f, 0.88f * la));
+
+        float sweep = fmodf(t * 0.85f, 1.0f);
+        float pillW = barW * 0.36f;
+        float travel = barW + pillW;
+        float px0 = barX0 - pillW + sweep * travel;
+        float px1 = px0 + pillW;
+        float cx0 = std::max(barX0, px0);
+        float cx1 = std::min(barX0 + barW, px1);
+        if (cx1 > cx0 + 1.0f) {
+            drawRoundRect(cx0, barY0 + 0.8f * uiScale, cx1, barY0 + barH - 0.8f * uiScale,
+                          barR, rgba(0.00f, 0.70f, 1.00f, 0.92f * la));
+            drawRoundRect(cx0 + 2.0f * uiScale, barY0 + 1.2f * uiScale, cx1 - 2.0f * uiScale, barY0 + barH * 0.48f,
+                          barR * 0.5f, rgba(0.86f, 0.98f, 1.00f, 0.72f * la));
+        }
+
+        // 7. Subtle version tag at bottom
+        drawText("v0.8.0 beta", cx, h - 28.0f * uiScale, 0.30f * uiScale, rgba(0.74f, 0.88f, 1.0f, 0.52f * la), 1);
     }
 
     // -------------------------------------------------------------
