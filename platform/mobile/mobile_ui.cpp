@@ -1434,24 +1434,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     float tabH = 48.0f * baseDpi;
     float tabY = 22.0f * baseDpi;
 
-    // Compute Android window-origin X correction ONLY when content view width matches EGL surface width
-    // (1:1 scale). If display/game resolution scaling is active (winW != screenW), AMotionEvent_getX is
-    // already in surface space and subtracting getRawX would drift progressively toward screen edges!
-    float touchShiftX = 0.0f;
-    int winW = port_get_window_width_px();
-    if (pointerCount > 0 && winW > 0 && abs(winW - screenW) <= 2) {
-        float raw0 = AMotionEvent_getRawX(event, 0);
-        float loc0 = AMotionEvent_getX(event, 0);
-        float winLeft = (float)port_get_window_left_px();
-        if (raw0 > 0.0f || loc0 > 0.0f) {
-            float delta = raw0 - loc0 - winLeft;
-            if (fabsf(delta) > 0.5f && fabsf(delta) <= 260.0f) {
-                touchShiftX = delta;
-            }
-        }
-    }
+    // AMotionEvent_getX() is already in ANativeWindow / EGL surface pixel coordinates (0..screenW),
+    // matching render()'s glViewport(0, 0, screenW, screenH) and the Settings UI hit-testing.
+    // Subtracting (getRawX - getX - winLeft) shifted touches left whenever Android reported a
+    // non-zero content view offset or mismatched raw/local coordinates.
     auto getTouchX = [&](size_t idx) -> float {
-        return AMotionEvent_getX(event, idx) + touchShiftX;
+        return AMotionEvent_getX(event, idx);
     };
 
     // Handle Edit Layout Mode BEFORE menu/title screen touch routing so editing works
@@ -1688,9 +1676,9 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
 
         if (action == AMOTION_EVENT_ACTION_DOWN) {
-            LOGI("TouchDown: loc=%.1f raw=%.1f winLeft=%d shift=%.1f screen=%dx%d ptr=%d,%d %dx%d sb=%d menu=%d",
+            LOGI("TouchDown: loc=%.1f raw=%.1f winLeft=%d winW=%d screen=%dx%d ptr=%d,%d %dx%d sb=%d menu=%d",
                  AMotionEvent_getX(event, pointerIndex), AMotionEvent_getRawX(event, pointerIndex),
-                 port_get_window_left_px(), touchShiftX, screenW, screenH, vpX, vpY, vpW, vpH,
+                 port_get_window_left_px(), port_get_window_width_px(), screenW, screenH, vpX, vpY, vpW, vpH,
                  sbActive, hud.inMenuMode);
         }
 
