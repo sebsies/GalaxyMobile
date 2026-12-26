@@ -202,7 +202,9 @@ enum UiHitKind {
     HIT_TOGGLE_PAD_INV_RY,
     HIT_SLIDER_PAD_L_DZ,
     HIT_SLIDER_PAD_R_DZ,
-    HIT_SLIDER_PAD_TRIG
+    HIT_SLIDER_PAD_TRIG,
+    HIT_VIB_SELECT,
+    HIT_VIB_TEST
 };
 
 struct Color {
@@ -758,6 +760,15 @@ void Settings::load(const std::string& path) {
     bool sawRsMode = false;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "vib_device_name=", 16)) {
+            const char* valStr = line + 16;
+            size_t len = strlen(valStr);
+            while (len > 0 && (valStr[len - 1] == '\n' || valStr[len - 1] == '\r')) len--;
+            if (len >= sizeof(vibDeviceName)) len = sizeof(vibDeviceName) - 1;
+            memcpy(vibDeviceName, valStr, len);
+            vibDeviceName[len] = '\0';
+            continue;
+        }
         char key[64];
         float val = 0.0f;
         if (sscanf(line, "%63[^=]=%f", key, &val) == 2) {
@@ -805,6 +816,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "graphics_preset")) graphicsPreset = std::max(0, std::min(4, (int)(val + 0.5f)));
             else if (!strcmp(key, "hd_ui_textures")) hdUiTextures = (val > 0.5f);
             else if (!strcmp(key, "mod_advanced_haptics")) modAdvancedHaptics = (val > 0.5f);
+            else if (!strcmp(key, "vib_device_id")) vibDeviceId = (int)lroundf(val);
             else if (!strcmp(key, "mod_flight_everywhere")) modFlightEverywhere = (val > 0.5f);
             else if (!strcmp(key, "show_camera_cutout")) showCameraCutout = (val > 0.5f);
             else if (!strcmp(key, "language_index")) languageIndex = std::max(0, std::min(6, (int)(val + 0.5f)));
@@ -868,6 +880,8 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "graphics_preset=%d\n", graphicsPreset);
     fprintf(f, "hd_ui_textures=%d\n", hdUiTextures ? 1 : 0);
     fprintf(f, "mod_advanced_haptics=%d\n", modAdvancedHaptics ? 1 : 0);
+    fprintf(f, "vib_device_id=%d\n", vibDeviceId);
+    fprintf(f, "vib_device_name=%s\n", vibDeviceName);
     fprintf(f, "mod_flight_everywhere=%d\n", modFlightEverywhere ? 1 : 0);
     fprintf(f, "show_camera_cutout=%d\n", showCameraCutout ? 1 : 0);
     fprintf(f, "language_index=%d\n", languageIndex);
@@ -1032,6 +1046,7 @@ void UIOverlay::openSettings() {
     }
     mSettingsOpen = true;
     mLastStatusProbeNs = 0;
+    mobile_haptics::refreshDevices();
     mDirty = true;
 }
 
@@ -2239,8 +2254,35 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             case HIT_TOGGLE_HAPTICS:
                 mSettings.modAdvancedHaptics = !mSettings.modAdvancedHaptics;
                 port_play_ui_se(PORT_UI_SE_TICK);
-                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                if (mSettings.modAdvancedHaptics) {
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                } else {
+                    mobile_haptics::cancel();
+                }
                 saveNow = true;
+                break;
+            case HIT_VIB_SELECT: {
+                mobile_haptics::cancel();
+                if (hb.arg0 <= 0) {
+                    mSettings.vibDeviceId = (hb.arg0 == 0) ? 0 : -1;
+                    mSettings.vibDeviceName[0] = '\0';
+                } else {
+                    mobile_haptics::VibDevice devs[8];
+                    int devCount = mobile_haptics::getDevices(devs, 8);
+                    int idx = hb.arg0 - 1;
+                    if (idx >= 0 && idx < devCount) {
+                        mSettings.vibDeviceId = devs[idx].id;
+                        snprintf(mSettings.vibDeviceName, sizeof(mSettings.vibDeviceName), "%s", devs[idx].name);
+                    }
+                }
+                port_play_ui_se(PORT_UI_SE_DECIDE);
+                mobile_haptics::triggerTest();
+                saveNow = true;
+                break;
+            }
+            case HIT_VIB_TEST:
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::triggerTest();
                 break;
             case HIT_OPEN_INSTALLER:
                 mLastStatusProbeNs = 0;
@@ -4645,7 +4687,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y + 5 * rowH, true, "Button Size", 240.0f * uiScale, kSz, 3, szIdx, HIT_SEG_BTN_SIZE);
                     drawRowDualAction(y + 6 * rowH, true, "Touch Layout", "Edit Layout", true, HIT_LAYOUT_EDIT, "Reset", HIT_LAYOUT_RESET);
 
-                    float y2 = beginGroup("Pointer & Motion", 4 * rowH);
+                    float y2 = beginGroup("Pointer & Motion", 3 * rowH);
                     static const char* kRs[3] = { "Pointer", "Camera", "Off" };
                     drawRowSeg(y2 + 0 * rowH, false, "Right Stick", 264.0f * uiScale, kRs, 3, std::max(0, std::min(2, mSettings.padRightStickMode)), HIT_SEG_RIGHT_STICK_MODE);
                     char sVal[16];
@@ -4653,7 +4695,92 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSlider(y2 + 1 * rowH, true, "Pointer Speed", sVal, (mSettings.rightStickSensitivity - 0.50f) / 2.50f, 0, HIT_SLIDER_SENSITIVITY);
                     static const char* kTilt[2] = { "Gyro", "Stick" };
                     drawRowSeg(y2 + 2 * rowH, true, "Tilt Galaxies", 180.0f * uiScale, kTilt, 2, mSettings.gyroTilt ? 0 : 1, HIT_SEG_TILT_MODE);
-                    drawRowToggle(y2 + 3 * rowH, true, "Haptics", "Vibration on buttons and UI taps", mSwAnimHaptics, HIT_TOGGLE_HAPTICS);
+
+                    mobile_haptics::VibDevice vibDevs[8];
+                    int vibCount = mobile_haptics::getDevices(vibDevs, 8);
+                    int selCtrlIdx = -1;
+                    if (mSettings.vibDeviceId > 0) {
+                        for (int i = 0; i < vibCount; i++) {
+                            if (vibDevs[i].id == mSettings.vibDeviceId) { selCtrlIdx = i; break; }
+                        }
+                        if (selCtrlIdx < 0 && mSettings.vibDeviceName[0]) {
+                            for (int i = 0; i < vibCount; i++) {
+                                if (strcmp(vibDevs[i].name, mSettings.vibDeviceName) == 0) { selCtrlIdx = i; break; }
+                            }
+                        }
+                    }
+                    bool savedCtrlDisconnected = (mSettings.vibDeviceId > 0 && selCtrlIdx < 0);
+                    int vibRows = 3 + (savedCtrlDisconnected ? 1 : 0) + (vibCount > 0 ? vibCount : 1);
+                    float yv = beginGroup("Vibration & Haptics", vibRows * rowH);
+                    drawRowToggle(yv + 0 * rowH, false, "Vibration & Haptics", "Rumble, button clicks, and UI taps", mSwAnimHaptics, HIT_TOGGLE_HAPTICS);
+
+                    auto drawVibSelectRow = [&](float ry, bool div, const char* title, const char* sub, bool selected, int hitArg, bool showTest, bool interactive) {
+                        if (div) drawRowDivider(colX0, colX1, ry);
+                        float midY = ry + rowH * 0.5f;
+                        char dispTitle[44];
+                        size_t tlen = strlen(title);
+                        if (tlen > 36) {
+                            memcpy(dispTitle, title, 33);
+                            memcpy(dispTitle + 33, "...", 4);
+                        } else {
+                            memcpy(dispTitle, title, tlen + 1);
+                        }
+                        if (sub && sub[0]) {
+                            drawText(dispTitle, colX0 + padX, ry + 23.0f * uiScale, 0.37f * uiScale, interactive ? cInk : cMuted, 0);
+                            drawText(sub,       colX0 + padX, ry + 41.0f * uiScale, 0.26f * uiScale, cMuted, 0);
+                        } else {
+                            drawText(dispTitle, colX0 + padX, midY + 6.0f * uiScale, 0.39f * uiScale, interactive ? cInk : cMuted, 0);
+                        }
+                        if (!interactive) return;
+                        float selW = 96.0f * uiScale;
+                        float bx1 = colX1 - padX;
+                        float bx0 = bx1 - selW;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        if (showTest) {
+                            float testW = 82.0f * uiScale;
+                            float gap = 8.0f * uiScale;
+                            float tx1 = bx0 - gap;
+                            float tx0 = tx1 - testW;
+                            drawPillLabelBtn(tx0, by0, tx1, by1, "Test", false,
+                                             cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.32f);
+                            pushDeckHit(tx0 - 2.0f * uiScale, ry + 2.0f * uiScale, tx1 + 2.0f * uiScale, ry + rowH - 2.0f * uiScale, HIT_VIB_TEST, 0);
+                        }
+                        drawPillLabelBtn(bx0, by0, bx1, by1, selected ? "Active" : "Select", selected,
+                                         selected ? cBlue : cRimBlue, selected ? cBlue : rgba(1, 1, 1, 1),
+                                         selected ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1), 0.32f);
+                        pushDeckHit(bx0 - 2.0f * uiScale, ry + 2.0f * uiScale, bx1 + 2.0f * uiScale, ry + rowH - 2.0f * uiScale, HIT_VIB_SELECT, hitArg);
+                    };
+
+                    char autoLabel[96];
+                    mobile_haptics::getActiveDeviceLabel(-1, "", autoLabel, sizeof(autoLabel));
+                    char autoSub[112];
+                    if (strncmp(autoLabel, "Auto (", 6) == 0) {
+                        size_t al = strlen(autoLabel);
+                        if (al > 7 && autoLabel[al - 1] == ')') {
+                            snprintf(autoSub, sizeof(autoSub), "Using: %.*s", (int)(al - 7), autoLabel + 6);
+                        } else {
+                            snprintf(autoSub, sizeof(autoSub), "%s", autoLabel);
+                        }
+                    } else {
+                        snprintf(autoSub, sizeof(autoSub), "Using: %s", autoLabel);
+                    }
+
+                    int vr = 1;
+                    drawVibSelectRow(yv + (vr++) * rowH, true, "Auto", autoSub, (mSettings.vibDeviceId == -1), -1, true, true);
+                    drawVibSelectRow(yv + (vr++) * rowH, true, "Phone", "Built-in phone vibrator", (mSettings.vibDeviceId == 0), 0, false, true);
+                    if (savedCtrlDisconnected) {
+                        const char* savedNm = mSettings.vibDeviceName[0] ? mSettings.vibDeviceName : "Saved Controller";
+                        drawVibSelectRow(yv + (vr++) * rowH, true, savedNm, "Disconnected - falls back to Auto", true, -1, false, true);
+                    }
+                    if (vibCount > 0) {
+                        for (int i = 0; i < vibCount; i++) {
+                            char cSub[64];
+                            snprintf(cSub, sizeof(cSub), "Controller ID %d - Rumble ready", vibDevs[i].id);
+                            drawVibSelectRow(yv + (vr++) * rowH, true, vibDevs[i].name, cSub, (selCtrlIdx == i), i + 1, false, true);
+                        }
+                    } else {
+                        drawVibSelectRow(yv + (vr++) * rowH, true, "No vibrating controller detected", "Connect a rumble gamepad to choose it here", false, 0, false, false);
+                    }
 
                     float y3 = beginGroup("Physical Controller", 2 * rowH);
                     drawRowAction(y3 + 0 * rowH, false, "Controller Mapping", "Buttons, sticks, deadzones & triggers", "Configure", true, HIT_OPEN_PAD_MAP, 0, 128.0f);

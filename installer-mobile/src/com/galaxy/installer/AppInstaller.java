@@ -6,7 +6,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.CombinedVibration;
 import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.InputDevice;
@@ -25,6 +29,228 @@ public class AppInstaller {
     public static final String PLUS_PACKAGE = "com.galaxy.mobile.plus";
     private static volatile int sWindowLeftPx = 0;
     private static volatile boolean sLayoutListenerAttached = false;
+    private static volatile int sLastVibDeviceId = -1;
+
+    private static boolean isControllerInputDevice(InputDevice dev) {
+        if (dev == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dev.isVirtual()) {
+            return false;
+        }
+        int sources = dev.getSources();
+        boolean isGamepad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+        boolean isJoystick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && dev.getMotionRange(MotionEvent.AXIS_X) != null
+                && dev.getMotionRange(MotionEvent.AXIS_Y) != null;
+        return isGamepad || isJoystick;
+    }
+
+    private static boolean deviceHasVibrator(InputDevice dev) {
+        if (dev == null) return false;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = dev.getVibratorManager();
+                if (vm != null) {
+                    int[] ids = vm.getVibratorIds();
+                    if (ids != null && ids.length > 0) return true;
+                }
+            }
+            Vibrator v = dev.getVibrator();
+            return v != null && v.hasVibrator();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static Vibrator getPhoneVibrator(Activity activity) {
+        if (activity == null) return null;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    Vibrator v = vm.getDefaultVibrator();
+                    if (v != null && v.hasVibrator()) return v;
+                }
+            }
+            Vibrator v = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+            return (v != null && v.hasVibrator()) ? v : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static InputDevice findControllerByIdOrName(int targetId, String targetName) {
+        if (targetId > 0) {
+            InputDevice exact = InputDevice.getDevice(targetId);
+            if (exact != null && isControllerInputDevice(exact) && deviceHasVibrator(exact)) {
+                return exact;
+            }
+        }
+        if (targetName != null && !targetName.isEmpty()) {
+            int[] ids = InputDevice.getDeviceIds();
+            if (ids != null) {
+                for (int id : ids) {
+                    InputDevice dev = InputDevice.getDevice(id);
+                    if (dev != null && isControllerInputDevice(dev) && deviceHasVibrator(dev)
+                            && targetName.equals(dev.getName())) {
+                        return dev;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static InputDevice resolveControllerForAuto(int lastGamepadId) {
+        if (lastGamepadId > 0) {
+            InputDevice last = InputDevice.getDevice(lastGamepadId);
+            if (last != null && isControllerInputDevice(last) && deviceHasVibrator(last)) {
+                return last;
+            }
+        }
+        int[] ids = InputDevice.getDeviceIds();
+        if (ids != null) {
+            for (int id : ids) {
+                InputDevice dev = InputDevice.getDevice(id);
+                if (dev != null && isControllerInputDevice(dev) && deviceHasVibrator(dev)) {
+                    return dev;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static String listVibrationDevices(Activity activity) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            int[] ids = InputDevice.getDeviceIds();
+            if (ids != null) {
+                for (int id : ids) {
+                    InputDevice dev = InputDevice.getDevice(id);
+                    if (dev == null || !isControllerInputDevice(dev) || !deviceHasVibrator(dev)) {
+                        continue;
+                    }
+                    String name = dev.getName();
+                    if (name == null || name.isEmpty()) {
+                        name = "Controller " + id;
+                    }
+                    name = name.replace('\n', ' ').replace('\t', ' ').trim();
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(id).append('\t').append(name);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "listVibrationDevices failed", e);
+        }
+        return sb.toString();
+    }
+
+    private static void vibrateInputDevice(InputDevice dev, long durationMs, int amplitude) {
+        if (dev == null) return;
+        int amp = Math.max(1, Math.min(255, amplitude));
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = dev.getVibratorManager();
+                if (vm != null && vm.getVibratorIds().length > 0) {
+                    VibrationEffect effect = VibrationEffect.createOneShot(durationMs, amp);
+                    vm.vibrate(CombinedVibration.createParallel(effect));
+                    return;
+                }
+            }
+            Vibrator v = dev.getVibrator();
+            if (v != null && v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(durationMs, amp));
+                } else {
+                    v.vibrate(durationMs);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "vibrateInputDevice failed for " + dev.getName(), e);
+        }
+    }
+
+    private static void cancelInputDevice(InputDevice dev) {
+        if (dev == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = dev.getVibratorManager();
+                if (vm != null) vm.cancel();
+            }
+            Vibrator v = dev.getVibrator();
+            if (v != null) v.cancel();
+        } catch (Exception ignored) {}
+    }
+
+    public static void vibrateTarget(Activity activity, int targetId, String targetName,
+                                     int lastGamepadId, int effectId, int durationMs, int amplitude) {
+        if (activity == null) return;
+        try {
+            InputDevice pad = null;
+            if (targetId == 0) {
+                pad = null; // Explicitly forced to phone
+            } else if (targetId > 0) {
+                pad = findControllerByIdOrName(targetId, targetName);
+                if (pad == null) {
+                    pad = resolveControllerForAuto(lastGamepadId);
+                }
+            } else {
+                // Auto: prefer active/connected vibrating controller, else phone
+                pad = resolveControllerForAuto(lastGamepadId);
+            }
+
+            if (pad != null) {
+                if (sLastVibDeviceId != pad.getId()) {
+                    cancelVibration(activity);
+                }
+                sLastVibDeviceId = pad.getId();
+                vibrateInputDevice(pad, durationMs, amplitude);
+                return;
+            }
+
+            // Phone vibrator
+            if (sLastVibDeviceId > 0) {
+                cancelVibration(activity);
+            }
+            sLastVibDeviceId = 0;
+            Vibrator pv = getPhoneVibrator(activity);
+            if (pv == null) return;
+            if (effectId >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    pv.vibrate(VibrationEffect.createPredefined(effectId));
+                    return;
+                } catch (Exception ignored) {}
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                pv.vibrate(VibrationEffect.createOneShot(durationMs, Math.max(1, Math.min(255, amplitude))));
+            } else {
+                pv.vibrate(durationMs);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "vibrateTarget failed", e);
+        }
+    }
+
+    public static void cancelVibration(Activity activity) {
+        if (activity == null) return;
+        try {
+            if (sLastVibDeviceId > 0) {
+                InputDevice dev = InputDevice.getDevice(sLastVibDeviceId);
+                if (dev != null) cancelInputDevice(dev);
+            }
+            int[] ids = InputDevice.getDeviceIds();
+            if (ids != null) {
+                for (int id : ids) {
+                    InputDevice dev = InputDevice.getDevice(id);
+                    if (dev != null && isControllerInputDevice(dev) && deviceHasVibrator(dev)) {
+                        cancelInputDevice(dev);
+                    }
+                }
+            }
+            Vibrator pv = getPhoneVibrator(activity);
+            if (pv != null) pv.cancel();
+            sLastVibDeviceId = -1;
+        } catch (Exception ignored) {}
+    }
 
     public static int getContentLeftOffset(Activity activity) {
         return sWindowLeftPx;
@@ -36,16 +262,7 @@ public class AppInstaller {
             if (ids == null) return false;
             for (int id : ids) {
                 InputDevice dev = InputDevice.getDevice(id);
-                if (dev == null) continue;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dev.isVirtual()) {
-                    continue;
-                }
-                int sources = dev.getSources();
-                boolean isGamepad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
-                boolean isJoystick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-                        && dev.getMotionRange(MotionEvent.AXIS_X) != null
-                        && dev.getMotionRange(MotionEvent.AXIS_Y) != null;
-                if (isGamepad || isJoystick) {
+                if (isControllerInputDevice(dev)) {
                     return true;
                 }
             }

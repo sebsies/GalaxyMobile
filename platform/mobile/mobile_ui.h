@@ -117,6 +117,8 @@ struct Settings {
     bool modInfiniteHealth = false;
     bool modInfinitePowerup = false;
     bool modAdvancedHaptics = false;
+    int vibDeviceId = -1; // -1 = Auto, 0 = Phone, >0 = Android InputDevice ID
+    char vibDeviceName[64] = {};
     bool modFlightEverywhere = false;
 
     void load(const std::string& path);

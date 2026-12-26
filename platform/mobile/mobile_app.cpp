@@ -963,16 +963,17 @@ int32_t onInput(android_app* app, AInputEvent* event) {
 
         // Physical gamepad analog sticks, D-Pad hat axes, and analog triggers
         if (!isPointer) {
+            int32_t devId = AInputEvent_getDeviceId(event);
             if ((source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
                 (source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
                 sHasController.store(1, std::memory_order_relaxed);
+                mobile_haptics::setLastGamepadDeviceId(devId);
             }
             float stickX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_X, 0);
             float stickY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Y, 0);
             a->rawLeftStickX = stickX;
             a->rawLeftStickY = stickY;
 
-            int32_t devId = AInputEvent_getDeviceId(event);
             if (devId != a->lastGamepadDeviceId) {
                 a->lastGamepadDeviceId = devId;
                 a->gamepadHasRxRy = false;
@@ -1132,6 +1133,7 @@ int32_t onInput(android_app* app, AInputEvent* event) {
         if ((keySource & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
             (keyCode >= AKEYCODE_BUTTON_A && keyCode <= AKEYCODE_BUTTON_MODE)) {
             sHasController.store(1, std::memory_order_relaxed);
+            mobile_haptics::setLastGamepadDeviceId(AInputEvent_getDeviceId(event));
         }
         bool down = (keyAction == AKEY_EVENT_ACTION_DOWN);
         int32_t repeat = AKeyEvent_getRepeatCount(event);
@@ -1260,6 +1262,8 @@ static void pollPlatformDevices(ANativeActivity* activity) {
     if (attached) {
         activity->vm->DetachCurrentThread();
     }
+
+    mobile_haptics::refreshDevices();
 }
 
 void syncPausedState(MobileApp& a) {
