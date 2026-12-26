@@ -28,6 +28,7 @@ public class AppInstaller {
     private static final String TAG = "AppInstaller";
     public static final String PLUS_PACKAGE = "com.galaxy.mobile.plus";
     private static volatile int sWindowLeftPx = 0;
+    private static volatile int sWindowWidthPx = 0;
     private static volatile boolean sLayoutListenerAttached = false;
     private static volatile int sLastVibDeviceId = -1;
 
@@ -253,7 +254,21 @@ public class AppInstaller {
     }
 
     public static int getContentLeftOffset(Activity activity) {
+        if (activity != null) {
+            try {
+                android.view.Window w = activity.getWindow();
+                if (w != null) {
+                    View target = w.findViewById(android.R.id.content);
+                    if (target == null) target = w.getDecorView();
+                    updateWindowMetrics(target);
+                }
+            } catch (Exception ignored) {}
+        }
         return sWindowLeftPx;
+    }
+
+    public static int getContentWidthPx(Activity activity) {
+        return sWindowWidthPx;
     }
 
     public static boolean hasGamepadConnected(Activity activity) {
@@ -272,11 +287,12 @@ public class AppInstaller {
         return false;
     }
 
-    private static void updateWindowLeftPx(View view) {
+    private static void updateWindowMetrics(View view) {
         if (view == null) return;
         int[] loc = new int[2];
         view.getLocationOnScreen(loc);
         sWindowLeftPx = loc[0];
+        sWindowWidthPx = view.getWidth();
     }
 
     public static void setDisplayCutoutMode(Activity activity, boolean extendIntoCutout) {
@@ -301,9 +317,11 @@ public class AppInstaller {
                 }
                 android.view.View decorView = window.getDecorView();
                 if (decorView != null) {
+                    final android.view.View contentView = window.findViewById(android.R.id.content);
+                    final android.view.View metricView = (contentView != null) ? contentView : decorView;
                     if (!sLayoutListenerAttached) {
                         sLayoutListenerAttached = true;
-                        decorView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateWindowLeftPx(v));
+                        metricView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateWindowMetrics(v));
                     }
                     decorView.setSystemUiVisibility(
                             android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -314,7 +332,7 @@ public class AppInstaller {
                             | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
                     );
                     decorView.requestLayout();
-                    decorView.post(() -> updateWindowLeftPx(decorView));
+                    metricView.post(() -> updateWindowMetrics(metricView));
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Failed to set display cutout mode", e);

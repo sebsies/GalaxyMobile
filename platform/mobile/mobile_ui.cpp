@@ -22,6 +22,7 @@
 
 extern "C" int port_has_controller(void);
 extern "C" int port_get_window_left_px(void);
+extern "C" int port_get_window_width_px(void);
 extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingForTap, float* outNormX, float* outNormY);
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MobileUI", __VA_ARGS__)
@@ -1433,10 +1434,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     float tabH = 48.0f * baseDpi;
     float tabY = 22.0f * baseDpi;
 
-    // Compute Android window-origin X correction so touch coordinates always match EGL surface pixels
-    // (guards against devices where setDecorFitsSystemWindows + cutout inset shifts AMotionEvent_getX).
+    // Compute Android window-origin X correction ONLY when content view width matches EGL surface width
+    // (1:1 scale). If display/game resolution scaling is active (winW != screenW), AMotionEvent_getX is
+    // already in surface space and subtracting getRawX would drift progressively toward screen edges!
     float touchShiftX = 0.0f;
-    if (pointerCount > 0) {
+    int winW = port_get_window_width_px();
+    if (pointerCount > 0 && winW > 0 && abs(winW - screenW) <= 2) {
         float raw0 = AMotionEvent_getRawX(event, 0);
         float loc0 = AMotionEvent_getX(event, 0);
         float winLeft = (float)port_get_window_left_px();
@@ -1765,8 +1768,17 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 return true;
             }
             if (action == AMOTION_EVENT_ACTION_MOVE && mMenuTouchActive) {
-                mapToPointer(px, py);
-                float dx = px - mMenuTouchStartX, dy = py - mMenuTouchStartY;
+                size_t moveIdx = pointerIndex;
+                for (size_t i = 0; i < pointerCount; i++) {
+                    if (AMotionEvent_getPointerId(event, i) == mMenuTouchPointerId) {
+                        moveIdx = i;
+                        break;
+                    }
+                }
+                float mx = getTouchX(moveIdx);
+                float my = AMotionEvent_getY(event, moveIdx);
+                mapToPointer(mx, my);
+                float dx = mx - mMenuTouchStartX, dy = my - mMenuTouchStartY;
                 if (dx * dx + dy * dy > (26.0f * baseDpi) * (26.0f * baseDpi)) {
                     mMenuPendingClick = false;
                 }
@@ -2734,8 +2746,8 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     mBtnDpadUp = false;
     mBtnDpadDown = false;
 
-    // Button layout positions
-    float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
+    // Button layout positions (must match render() cutoutInset = 42.0f * baseDpi exactly!)
+    float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
     float btnBaseX = w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX;
     float btnBaseY = h - 160.0f * scale + mSettings.buttonOffsetY;
 
@@ -2755,9 +2767,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
     float dpadX = baseDpadX + mSettings.dpadOffsetX;
     float dpadY = baseDpadY + mSettings.dpadOffsetY;
-    float dpadArmDist = 38.0f * scale;
-    float dpadArmR = 24.0f * scale;
-    float dpadTotalR = (dpadArmDist + dpadArmR) * 1.15f;
+    float dpadTotalR = 86.0f * scale; // Forgiving ~1.48x of visual dialR (58 * scale)
 
     // Stick default position - Bottom left thumb area
     float defaultStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
@@ -2804,14 +2814,28 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         float py = AMotionEvent_getY(event, pointerIndex);
         int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
 
+        auto inPad = [](float tx, float ty, float cx, float cy, float r, float mult) {
+            float d2 = (tx - cx) * (tx - cx) + (ty - cy) * (ty - cy);
+            float hr = r * mult;
+            return d2 <= hr * hr;
+        };
+        bool hitsDpad = mSettings.showDpad && inPad(px, py, dpadX, dpadY, dpadTotalR, 1.0f);
+        bool hitsAction = inPad(px, py, aX, aY, aR, 1.55f) ||
+                          inPad(px, py, bX, bY, bR, 1.55f) ||
+                          inPad(px, py, spinX, spinY, spinR, 1.55f) ||
+                          inPad(px, py, zX, zY, zR, 1.55f) ||
+                          inPad(px, py, plusX, plusY, plusR, 1.85f);
+
         bool stickEligible = false;
-        if (mSettings.dynamicStick) {
-            // Strictly bottom-left quadrant: left 36% of screen AND bottom 50% of screen
-            stickEligible = (px <= w * 0.36f && py >= h * 0.50f);
-        } else {
-            // Fixed mode: within 1.6x of stick center
-            float d2 = (px - defaultStickX) * (px - defaultStickX) + (py - defaultStickY) * (py - defaultStickY);
-            stickEligible = (d2 <= (stickBaseR * 1.6f) * (stickBaseR * 1.6f));
+        if (!hitsDpad && !hitsAction) {
+            if (mSettings.dynamicStick) {
+                // Strictly bottom-left quadrant: left 36% of screen AND bottom 50% of screen
+                stickEligible = (px <= w * 0.36f && py >= h * 0.50f);
+            } else {
+                // Fixed mode: generous 1.85x of stick center
+                float d2 = (px - defaultStickX) * (px - defaultStickX) + (py - defaultStickY) * (py - defaultStickY);
+                stickEligible = (d2 <= (stickBaseR * 1.85f) * (stickBaseR * 1.85f));
+            }
         }
 
         if (stickEligible && mStickPointerId < 0) {
@@ -2868,35 +2892,46 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             pad.stickX = std::max(-1.0f, std::min(1.0f, pad.stickX));
             pad.stickY = std::max(-1.0f, std::min(1.0f, pad.stickY));
         } else {
-            // Button hit testing
-            auto inRadius = [](float tx, float ty, float cx, float cy, float r) {
-                float d2 = (tx - cx) * (tx - cx) + (ty - cy) * (ty - cy);
-                return d2 <= (r * 1.30f) * (r * 1.30f);
-            };
-
+            // Button hit testing: generous outer hit zones (1.55x action buttons, 1.85x '+', ~1.48x D-pad).
+            // If a touch lands directly inside a visual button circle (d <= r) it always registers;
+            // if it lands in the forgiving padding between two buttons, the nearest button wins.
             bool hitButton = false;
             if (mSettings.showControls) {
-                if (inRadius(px, py, aX, aY, aR)) {
-                    touchButtons |= 0x0800; // WPAD_BUTTON_A
-                    mBtnAPressed = true;
+                struct BtnSpec { float cx, cy, r, hitMult; uint32_t mask; bool* pressed; };
+                BtnSpec btns[4] = {
+                    { aX,    aY,    aR,    1.55f, 0x0800u, &mBtnAPressed    },
+                    { bX,    bY,    bR,    1.55f, 0x0400u, &mBtnBPressed    },
+                    { spinX, spinY, spinR, 1.55f, 0x0020u, &mBtnSpinPressed },
+                    { zX,    zY,    zR,    1.55f, 0x2000u, &mBtnZPressed    },
+                };
+                bool anyDirect = false;
+                int bestPadIdx = -1;
+                float bestPadDist2 = 1e30f;
+                for (int bi = 0; bi < 4; bi++) {
+                    float dx = px - btns[bi].cx;
+                    float dy = py - btns[bi].cy;
+                    float d2 = dx * dx + dy * dy;
+                    float hr = btns[bi].r * btns[bi].hitMult;
+                    if (d2 <= btns[bi].r * btns[bi].r) {
+                        touchButtons |= btns[bi].mask;
+                        *btns[bi].pressed = true;
+                        hitButton = true;
+                        anyDirect = true;
+                    } else if (d2 <= hr * hr && d2 < bestPadDist2) {
+                        bestPadDist2 = d2;
+                        bestPadIdx = bi;
+                    }
+                }
+                if (!anyDirect && bestPadIdx >= 0) {
+                    touchButtons |= btns[bestPadIdx].mask;
+                    *btns[bestPadIdx].pressed = true;
                     hitButton = true;
                 }
-                if (inRadius(px, py, bX, bY, bR)) {
-                    touchButtons |= 0x0400; // WPAD_BUTTON_B
-                    mBtnBPressed = true;
-                    hitButton = true;
-                }
-                if (inRadius(px, py, spinX, spinY, spinR)) {
-                    touchButtons |= 0x0020; // WPAD_BUTTON_SPIN
-                    mBtnSpinPressed = true;
-                    hitButton = true;
-                }
-                if (inRadius(px, py, zX, zY, zR)) {
-                    touchButtons |= 0x2000; // WPAD_BUTTON_Z
-                    mBtnZPressed = true;
-                    hitButton = true;
-                }
-                if (inRadius(px, py, plusX, plusY, plusR)) {
+
+                float pdx = px - plusX;
+                float pdy = py - plusY;
+                float plusHr = plusR * 1.85f;
+                if (pdx * pdx + pdy * pdy <= plusHr * plusHr) {
                     if (mDrawerAnim <= 0.02f && monotonicNowNs() >= mPauseGuardUntilNs) {
                         touchButtons |= 0x0010; // WPAD_BUTTON_PLUS
                         mBtnPlusPressed = true;
@@ -2909,7 +2944,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     float distDpad = sqrtf(dDpadX * dDpadX + dDpadY * dDpadY);
                     if (distDpad <= dpadTotalR) {
                         hitButton = true;
-                        float deadzone = 8.0f * scale;
+                        float deadzone = 6.0f * scale;
                         if (distDpad > deadzone) {
                             if (dDpadX < -deadzone && fabsf(dDpadX) > fabsf(dDpadY) * 0.40f) {
                                 touchButtons |= 0x0001; // WPAD_BUTTON_LEFT (rotate cam left)
@@ -4957,7 +4992,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                                       "Export", false, HIT_EXPORT_SAVE, "Import", HIT_IMPORT_SAVE);
 
                     float y3 = beginGroup("About & Support", 3 * rowH);
-                    drawRowAction(y3 + 0 * rowH, false, mPlusEdition ? "GalaxyMobile+ v0.7.8" : "GalaxyMobile v0.7.8",
+                    drawRowAction(y3 + 0 * rowH, false, mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta",
                                   "Check GitHub for the latest release", "Updates", true, HIT_CHECK_UPDATES, 0, 116.0f);
                     drawRowAction(y3 + 1 * rowH, true, "Support Development", "Donate on Ko-fi", "Ko-fi", false, HIT_DONATE, 0, 100.0f);
                     drawRowAction(y3 + 2 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
@@ -5255,7 +5290,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 drawText(cBuf, ix + 22.0f * uiScale, iy + 8.0f * uiScale, 0.42f * uiScale, rgba(1, 1, 1, oa), 0);
             }
         } else {
-            const char* foot = mPlusEdition ? "GalaxyMobile+ v0.7.8" : "GalaxyMobile v0.7.8";
+            const char* foot = mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta";
             drawText(foot, w * 0.5f, botY + botBarH * 0.5f + 6.5f * uiScale, 0.36f * uiScale, rgba(0.88f, 0.96f, 1.0f, 0.90f * oa), 1);
         }
     }

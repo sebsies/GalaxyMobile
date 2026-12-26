@@ -950,6 +950,7 @@ void recomputeGamepadFromBindings(MobileApp& a) {
 
 static std::atomic<int> sHasController{0};
 static std::atomic<int> sWindowLeftPx{0};
+static std::atomic<int> sWindowWidthPx{0};
 static std::atomic<int64_t> sLastDevicePollNs{0};
 
 int32_t onInput(android_app* app, AInputEvent* event) {
@@ -1205,6 +1206,10 @@ extern "C" int port_get_window_left_px(void) {
     return sWindowLeftPx.load(std::memory_order_relaxed);
 }
 
+extern "C" int port_get_window_width_px(void) {
+    return sWindowWidthPx.load(std::memory_order_relaxed);
+}
+
 static void pollPlatformDevices(ANativeActivity* activity) {
     if (!activity || !activity->vm || !activity->clazz) return;
     JNIEnv* env = nullptr;
@@ -1245,6 +1250,18 @@ static void pollPlatformDevices(ANativeActivity* activity) {
             jint leftPx = env->CallStaticIntMethod(appInstallerClass, leftMethod, activity->clazz);
             if (!env->ExceptionCheck()) {
                 sWindowLeftPx.store((int)leftPx, std::memory_order_relaxed);
+            } else {
+                env->ExceptionClear();
+            }
+        } else {
+            env->ExceptionClear();
+        }
+
+        jmethodID widthMethod = env->GetStaticMethodID(appInstallerClass, "getContentWidthPx", "(Landroid/app/Activity;)I");
+        if (widthMethod) {
+            jint widthPx = env->CallStaticIntMethod(appInstallerClass, widthMethod, activity->clazz);
+            if (!env->ExceptionCheck()) {
+                sWindowWidthPx.store((int)widthPx, std::memory_order_relaxed);
             } else {
                 env->ExceptionClear();
             }
