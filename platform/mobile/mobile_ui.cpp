@@ -4343,100 +4343,214 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         // 1. Minimal pure black backdrop
         addGradRect(0.0f, 0.0f, w, h, rgba(0.0f, 0.0f, 0.0f, la), rgba(0.0f, 0.0f, 0.0f, la));
 
-        // 2. Iconic faceted GalaxyMobile logo star rotating smoothly in the bottom-right corner
-        float starR = 40.0f * uiScale;
-        float cx = w - 68.0f * uiScale;
-        float cy = h - 68.0f * uiScale;
-        float rot = t * 1.45f; // gentle continuous clockwise rotation
-        float ca = cosf(rot), sa = sinf(rot);
+        // 2. Exact newest GalaxyMobile logo star (from ic_launcher_foreground.xml / icon.png)
+        //    rotating smoothly inside its iconic tilted 3D orbital ring in the bottom-right corner.
+        const float starR = 44.0f * uiScale;
+        const float sUnit = starR / 28.0f; // maps 108dp vector coords (radius ~28) cleanly to pixels
+        const float cx = w - 78.0f * uiScale;
+        const float cy = h - 72.0f * uiScale;
+        const float rot = t * 1.35f; // smooth continuous clockwise star rotation
+        const float ca = cosf(rot), sa = sinf(rot);
 
-        auto xform = [&](float lx, float ly, float& ox, float& oy) {
-            ox = cx + (lx * ca - ly * sa) * starR;
-            oy = cy + (lx * sa + ly * ca) * starR;
-        };
-        auto pushSolidTri = [&](float x0, float y0, float x1, float y1, float x2, float y2, const Color& c) {
+        auto pushGradTri = [&](float x0, float y0, const Color& c0,
+                               float x1, float y1, const Color& c1,
+                               float x2, float y2, const Color& c2) {
             setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
-            verts.push_back({x0, y0, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
-            verts.push_back({x1, y1, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
-            verts.push_back({x2, y2, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            verts.push_back({x0, y0, 0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            verts.push_back({x1, y1, 0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            verts.push_back({x2, y2, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a, 0.0f, 0.0f, 1.0f, 0.0f});
             mBatches.back().vertCount += 3;
         };
-
-        // Precompute 10 vertices of the plump 5-point GalaxyMobile logo star (outer=1.0, inner=0.56)
-        float outerPts[5][2], innerPts[5][2];
-        for (int i = 0; i < 5; i++) {
-            float ao = -1.57079632f + (float)i * 1.25663706f; // start at top (-90°)
-            float ai = ao + 0.62831853f;                       // valley (+36°)
-            outerPts[i][0] = cosf(ao);
-            outerPts[i][1] = sinf(ao);
-            innerPts[i][0] = cosf(ai) * 0.56f;
-            innerPts[i][1] = sinf(ai) * 0.56f;
-        }
-
-        // Soft warm ambient halo behind the rotating star
-        drawCircle(cx, cy, starR * 1.28f, rgba(1.00f, 0.82f, 0.24f, 0.08f * la));
-
-        // Crisp bright gold-cream outer bevel rim (matches art/icon.png & icon_plus.png)
-        const float rimS = 1.055f;
-        Color rimCol = rgba(1.00f, 0.94f, 0.66f, 0.92f * la);
-        for (int i = 0; i < 5; i++) {
-            int prev = (i + 4) % 5;
-            float px0, py0, px1, py1, px2, py2;
-            xform(outerPts[i][0] * rimS, outerPts[i][1] * rimS, px0, py0);
-            xform(innerPts[i][0] * rimS, innerPts[i][1] * rimS, px1, py1);
-            xform(innerPts[prev][0] * rimS, innerPts[prev][1] * rimS, px2, py2);
-            pushSolidTri(cx, cy, px2, py2, px0, py0, rimCol);
-            pushSolidTri(cx, cy, px0, py0, px1, py1, rimCol);
-        }
-
-        // 10 crisp faceted gold-to-amber triangles matching art/icon.png exactly
-        static const Color kFacetCols[10] = {
-            { 1.000f, 0.945f, 0.631f, 1.0f }, // 0: Top-left sunlit highlight
-            { 1.000f, 0.875f, 0.349f, 1.0f }, // 1: Top-right bright gold
-            { 0.961f, 0.788f, 0.145f, 1.0f }, // 2: Upper-right warm gold
-            { 0.914f, 0.635f, 0.067f, 1.0f }, // 3: Right mid amber
-            { 0.855f, 0.525f, 0.039f, 1.0f }, // 4: Lower-right deep amber
-            { 0.780f, 0.435f, 0.024f, 1.0f }, // 5: Bottom-right shadow amber
-            { 0.835f, 0.506f, 0.043f, 1.0f }, // 6: Bottom-left rich amber
-            { 0.898f, 0.592f, 0.067f, 1.0f }, // 7: Left lower honey
-            { 0.969f, 0.761f, 0.165f, 1.0f }, // 8: Left upper gold
-            { 1.000f, 0.894f, 0.424f, 1.0f }, // 9: Upper-left bright yellow
+        auto hexC = [&](uint32_t rgb, float a) -> Color {
+            return { ((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, a * la };
         };
-        for (int i = 0; i < 5; i++) {
-            int next = (i + 1) % 5;
-            float ox, oy, ix, iy, nx, ny;
-            xform(outerPts[i][0], outerPts[i][1], ox, oy);
-            xform(innerPts[i][0], innerPts[i][1], ix, iy);
-            xform(outerPts[next][0], outerPts[next][1], nx, ny);
+        auto lerpC = [](const Color& a, const Color& b, float u) -> Color {
+            return { a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, a.a + (b.a - a.a) * u };
+        };
+        // Transform star-local (vector coords centered at 54,55.5) with rotation
+        auto xformStar = [&](float vx, float vy, float& ox, float& oy) {
+            float lx = (vx - 54.0f) * sUnit;
+            float ly = (vy - 55.5f) * sUnit;
+            ox = cx + lx * ca - ly * sa;
+            oy = cy + lx * sa + ly * ca;
+        };
 
-            Color cA = kFacetCols[i * 2];     cA.a = la;
-            Color cB = kFacetCols[i * 2 + 1]; cB.a = la;
-            // Inner-left facet: center -> outer[i] -> inner[i]
-            pushSolidTri(cx, cy, ox, oy, ix, iy, cA);
-            // Inner-right facet: center -> inner[i] -> outer[next]
-            pushSolidTri(cx, cy, ix, iy, nx, ny, cB);
+        // Soft golden halo matching the icon background glow
+        drawCircle(cx, cy, starR * 1.18f, hexC(0xFDE047, 0.16f));
+        drawCircle(cx, cy, starR * 0.85f, hexC(0xF59E0B, 0.08f));
+
+        // Exact tilted 3D orbital ring helper (from ic_launcher_foreground.xml: rx=28.5, ry=9.2, tilt=-24°)
+        const float ringTilt = -0.418879f; // -24 deg
+        const float rtc = cosf(ringTilt), rts = sinf(ringTilt);
+        const float rOuterX = 28.8f * sUnit, rOuterY = 9.4f * sUnit;
+        const float rInnerX = 25.0f * sUnit, rInnerY = 6.7f * sUnit;
+        Color backCol0  = mPlusEdition ? hexC(0x0E7490, 0.96f) : hexC(0xBD7712, 0.96f);
+        Color backCol1  = mPlusEdition ? hexC(0x5B5CE6, 0.96f) : hexC(0xDDA026, 0.96f);
+        Color backCol2  = mPlusEdition ? hexC(0xBE185D, 0.96f) : hexC(0x9A5B08, 0.96f);
+        Color frontCol0 = mPlusEdition ? hexC(0x67E8F9, 1.00f) : hexC(0xFFE073, 1.00f);
+        Color frontCol1 = mPlusEdition ? hexC(0xA5B4FC, 1.00f) : hexC(0xFFF7D0, 1.00f);
+        Color frontCol2 = mPlusEdition ? hexC(0xF472B6, 1.00f) : hexC(0xE59819, 1.00f);
+
+        auto ringGrad = [&](float u, bool front) -> Color {
+            const Color& c0 = front ? frontCol0 : backCol0;
+            const Color& c1 = front ? frontCol1 : backCol1;
+            const Color& c2 = front ? frontCol2 : backCol2;
+            return (u < 0.5f) ? lerpC(c0, c1, u * 2.0f) : lerpC(c1, c2, (u - 0.5f) * 2.0f);
+        };
+        auto emitRingHalf = [&](float aStart, float aEnd, bool front) {
+            const int segs = 36;
+            for (int s = 0; s < segs; s++) {
+                float f0 = (float)s / (float)segs;
+                float f1 = (float)(s + 1) / (float)segs;
+                float a0 = aStart + (aEnd - aStart) * f0;
+                float a1 = aStart + (aEnd - aStart) * f1;
+                auto rpt = [&](float ang, float rx, float ry, float& ox, float& oy) {
+                    float ex = cosf(ang) * rx;
+                    float ey = sinf(ang) * ry;
+                    ox = cx + ex * rtc - ey * rts;
+                    oy = cy + ex * rts + ey * rtc;
+                };
+                float ox0, oy0, ix0, iy0, ox1, oy1, ix1, iy1;
+                rpt(a0, rOuterX, rOuterY, ox0, oy0);
+                rpt(a0, rInnerX, rInnerY, ix0, iy0);
+                rpt(a1, rOuterX, rOuterY, ox1, oy1);
+                rpt(a1, rInnerX, rInnerY, ix1, iy1);
+                float u0 = std::max(0.0f, std::min(1.0f, (cosf(a0) + 1.0f) * 0.5f));
+                float u1 = std::max(0.0f, std::min(1.0f, (cosf(a1) + 1.0f) * 0.5f));
+                Color c0 = ringGrad(u0, front);
+                Color c1 = ringGrad(u1, front);
+                pushGradTri(ox0, oy0, c0, ox1, oy1, c1, ix1, iy1, c1);
+                pushGradTri(ox0, oy0, c0, ix1, iy1, c1, ix0, iy0, c0);
+                // Crisp specular highlight ridge along the front arc
+                if (front) {
+                    float hx0, hy0, hx1, hy1, hix0, hiy0, hix1, hiy1;
+                    rpt(a0, rInnerX + (rOuterX - rInnerX) * 0.88f, rInnerY + (rOuterY - rInnerY) * 0.88f, hx0, hy0);
+                    rpt(a1, rInnerX + (rOuterX - rInnerX) * 0.88f, rInnerY + (rOuterY - rInnerY) * 0.88f, hx1, hy1);
+                    rpt(a0, rInnerX + (rOuterX - rInnerX) * 0.56f, rInnerY + (rOuterY - rInnerY) * 0.56f, hix0, hiy0);
+                    rpt(a1, rInnerX + (rOuterX - rInnerX) * 0.56f, rInnerY + (rOuterY - rInnerY) * 0.56f, hix1, hiy1);
+                    Color hc = hexC(0xFFFFFF, 0.52f);
+                    pushGradTri(hx0, hy0, hc, hx1, hy1, hc, hix1, hiy1, hc);
+                    pushGradTri(hx0, hy0, hc, hix1, hiy1, hc, hix0, hiy0, hc);
+                }
+            }
+        };
+
+        // Back half of the orbital ring (behind the star)
+        emitRingHalf(3.14159265f, 6.28318530f, false);
+
+        // Exact rounded 5-point logo star control points from ic_launcher_foreground.xml
+        // Each facet is a fan from center (54,55.5) over its exact quadratic Bezier tip & valley arcs!
+        struct FacetDef { float sx, sy, c1x, c1y, mx, my, c2x, c2y, ex, ey; uint32_t colIn, colOut; };
+        static const FacetDef kFacets[10] = {
+            { 54.00f,36.25f, 54.66f,36.25f, 55.33f,37.59f, 59.19f,45.42f, 59.19f,45.42f, 0xFFFCE5, 0xFFD863 },
+            { 60.32f,46.80f, 61.02f,47.31f, 61.98f,47.45f, 70.62f,48.70f, 72.31f,49.55f, 0xFFD25A, 0xEAA01C },
+            { 72.31f,49.55f, 72.52f,50.18f, 71.44f,51.23f, 65.19f,57.32f, 64.23f,58.82f, 0xFFE67D, 0xF5B32B },
+            { 64.23f,58.82f, 63.96f,59.64f, 64.13f,60.60f, 65.60f,69.21f, 65.32f,71.08f, 0xEC9815, 0xB86305 },
+            { 65.32f,71.08f, 64.78f,71.47f, 63.45f,70.77f, 55.73f,66.71f, 54.00f,66.25f, 0xF8B72E, 0xC67108 },
+            { 54.00f,66.25f, 53.14f,66.25f, 52.27f,66.71f, 44.55f,70.77f, 42.68f,71.08f, 0xD8810A, 0x9B4B04 },
+            { 42.68f,71.08f, 42.15f,70.69f, 42.40f,69.21f, 43.87f,60.60f, 43.77f,58.82f, 0xF5B630, 0xC67208 },
+            { 43.77f,58.82f, 43.51f,58.00f, 42.81f,57.32f, 36.56f,51.23f, 35.69f,49.55f, 0xFFE175, 0xE89E1C },
+            { 35.69f,49.55f, 35.89f,48.92f, 37.38f,48.70f, 46.02f,47.45f, 47.68f,46.80f, 0xFFF3AE, 0xF7BC37 },
+            { 47.68f,46.80f, 48.38f,46.29f, 48.81f,45.42f, 52.67f,37.59f, 54.00f,36.25f, 0xFFFFFF, 0xFFE885 },
+        };
+        // Exact closed rounded boundary points (10 quadratic corners sampled cleanly)
+        struct QuadSeg { float p0x, p0y, cx, cy, p1x, p1y; };
+        static const QuadSeg kRimSegs[10] = {
+            { 52.67f,37.59f, 54.00f,34.90f, 55.33f,37.59f },
+            { 59.19f,45.42f, 60.05f,47.17f, 61.98f,47.45f },
+            { 70.62f,48.70f, 73.59f,49.13f, 71.44f,51.23f },
+            { 65.19f,57.32f, 63.80f,58.68f, 64.13f,60.60f },
+            { 65.60f,69.21f, 66.11f,72.17f, 63.45f,70.77f },
+            { 55.73f,66.71f, 54.00f,65.80f, 52.27f,66.71f },
+            { 44.55f,70.77f, 41.89f,72.17f, 42.40f,69.21f },
+            { 43.87f,60.60f, 44.20f,58.68f, 42.81f,57.32f },
+            { 36.56f,51.23f, 34.41f,49.13f, 37.38f,48.70f },
+            { 46.02f,47.45f, 47.95f,47.17f, 48.81f,45.42f },
+        };
+        auto emitQuadFan = [&](const QuadSeg& qs, const Color& cCenter, const Color& cEdge, int sub) {
+            float prevX, prevY;
+            xformStar(qs.p0x, qs.p0y, prevX, prevY);
+            for (int k = 1; k <= sub; k++) {
+                float u = (float)k / (float)sub;
+                float iu = 1.0f - u;
+                float qx = iu * iu * qs.p0x + 2.0f * iu * u * qs.cx + u * u * qs.p1x;
+                float qy = iu * iu * qs.p0y + 2.0f * iu * u * qs.cy + u * u * qs.p1y;
+                float wx, wy;
+                xformStar(qx, qy, wx, wy);
+                pushGradTri(cx, cy, cCenter, prevX, prevY, cEdge, wx, wy, cEdge);
+                prevX = wx; prevY = wy;
+            }
+        };
+        auto emitLineFan = [&](float x0, float y0, float x1, float y1, const Color& cCenter, const Color& cEdge) {
+            float ax, ay, bx, by;
+            xformStar(x0, y0, ax, ay);
+            xformStar(x1, y1, bx, by);
+            pushGradTri(cx, cy, cCenter, ax, ay, cEdge, bx, by, cEdge);
+        };
+
+        // Subtle crisp rounded star base (fills seams cleanly)
+        Color rimWhite = hexC(0xFFF6C2, 0.92f);
+        for (int i = 0; i < 10; i++) {
+            const QuadSeg& qs = kRimSegs[i];
+            const QuadSeg& qn = kRimSegs[(i + 1) % 10];
+            // Expand slightly for a crisp bevel border
+            auto expPt = [](float vx, float vy, float& ox, float& oy) {
+                ox = 54.0f + (vx - 54.0f) * 1.035f;
+                oy = 55.5f + (vy - 55.5f) * 1.035f;
+            };
+            QuadSeg rs;
+            expPt(qs.p0x, qs.p0y, rs.p0x, rs.p0y);
+            expPt(qs.cx,  qs.cy,  rs.cx,  rs.cy);
+            expPt(qs.p1x, qs.p1y, rs.p1x, rs.p1y);
+            float n0x, n0y; expPt(qn.p0x, qn.p0y, n0x, n0y);
+            emitQuadFan(rs, rimWhite, rimWhite, 5);
+            emitLineFan(rs.p1x, rs.p1y, n0x, n0y, rimWhite, rimWhite);
         }
 
-        // Signature two vertical dark-navy oval eyes + white specular dots (rotated with star)
-        auto drawLocalEllipse = [&](float ecx, float ecy, float rx, float ry, const Color& col) {
+        // Exact 10 radiant linear-gradient facets
+        for (int i = 0; i < 10; i++) {
+            const FacetDef& fd = kFacets[i];
+            const QuadSeg& qs = kRimSegs[i];
+            const QuadSeg& qn = kRimSegs[(i + 1) % 10];
+            Color cIn  = hexC(fd.colIn,  1.0f);
+            Color cOut = hexC(fd.colOut, 1.0f);
+            // Second half of rounded corner i -> edge -> first half of rounded corner i+1
+            auto qMid = [](const QuadSeg& q, bool firstHalf) -> QuadSeg {
+                float mx = 0.25f * q.p0x + 0.5f * q.cx + 0.25f * q.p1x;
+                float my = 0.25f * q.p0y + 0.5f * q.cy + 0.25f * q.p1y;
+                if (firstHalf) return { q.p0x, q.p0y, 0.5f * (q.p0x + q.cx), 0.5f * (q.p0y + q.cy), mx, my };
+                return { mx, my, 0.5f * (q.cx + q.p1x), 0.5f * (q.cy + q.p1y), q.p1x, q.p1y };
+            };
+            QuadSeg hA = qMid(qs, false);
+            QuadSeg hB = qMid(qn, true);
+            emitQuadFan(hA, cIn, cOut, 4);
+            emitLineFan(hA.p1x, hA.p1y, hB.p0x, hB.p0y, cIn, cOut);
+            emitQuadFan(hB, cIn, cOut, 4);
+        }
+
+        // Exact vertical dark-navy oval eyes + crisp white specular highlights (rotated with star)
+        auto drawStarEllipse = [&](float ecx, float ecy, float rx, float ry, const Color& col) {
             float ccx, ccy;
-            xform(ecx, ecy, ccx, ccy);
-            const int segs = 14;
+            xformStar(ecx, ecy, ccx, ccy);
+            const int segs = 16;
             for (int s = 0; s < segs; s++) {
                 float a0 = (float)s * (6.2831853f / (float)segs);
                 float a1 = (float)(s + 1) * (6.2831853f / (float)segs);
                 float x0, y0, x1, y1;
-                xform(ecx + cosf(a0) * rx, ecy + sinf(a0) * ry, x0, y0);
-                xform(ecx + cosf(a1) * rx, ecy + sinf(a1) * ry, x1, y1);
-                pushSolidTri(ccx, ccy, x0, y0, x1, y1, col);
+                xformStar(ecx + cosf(a0) * rx, ecy + sinf(a0) * ry, x0, y0);
+                xformStar(ecx + cosf(a1) * rx, ecy + sinf(a1) * ry, x1, y1);
+                pushGradTri(ccx, ccy, col, x0, y0, col, x1, y1, col);
             }
         };
-        Color eyeCol = rgba(0.055f, 0.102f, 0.180f, la);
-        Color glintCol = rgba(1.0f, 1.0f, 1.0f, 0.96f * la);
-        drawLocalEllipse(-0.18f, -0.02f, 0.088f, 0.195f, eyeCol);
-        drawLocalEllipse( 0.18f, -0.02f, 0.088f, 0.195f, eyeCol);
-        drawLocalEllipse(-0.205f, -0.095f, 0.032f, 0.062f, glintCol);
-        drawLocalEllipse( 0.155f, -0.095f, 0.032f, 0.062f, glintCol);
+        Color eyeCol   = hexC(0x0F172A, 1.00f);
+        Color glintCol = hexC(0xFFFFFF, 0.95f);
+        drawStarEllipse(50.95f, 55.10f, 1.44f, 3.25f, eyeCol);
+        drawStarEllipse(57.05f, 55.10f, 1.44f, 3.25f, eyeCol);
+        drawStarEllipse(50.44f, 53.62f, 0.54f, 0.92f, glintCol);
+        drawStarEllipse(56.54f, 53.62f, 0.54f, 0.92f, glintCol);
+
+        // Front half of the orbital ring (in front of the star!)
+        emitRingHalf(0.0f, 3.14159265f, true);
     }
 
     // -------------------------------------------------------------
