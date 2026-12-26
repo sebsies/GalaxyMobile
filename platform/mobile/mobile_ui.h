@@ -175,7 +175,10 @@ private:
     float mDrawerAnim = 0.0f; // 0.0 = closed offscreen, 1.0 = fully open
     int64_t mLastAnimTime = 0;
     bool mEditLayoutMode = false;
-    int mDraggingCluster = 0; // 0 = none, 1 = stick cluster, 2 = button cluster
+    int mDraggingCluster = 0; // 0 = none, 1 = stick cluster, 2 = button cluster, 3 = dpad, 4 = fps pos, 5 = fps resize
+    int mDragPointerId = -1;
+    bool mEditSavePressed = false;
+    bool mEditResetPressed = false;
     float mDragStartX = 0.0f, mDragStartY = 0.0f;
     float mInitialStickOfsX = 0.0f, mInitialStickOfsY = 0.0f;
     float mInitialBtnOfsX = 0.0f, mInitialBtnOfsY = 0.0f;

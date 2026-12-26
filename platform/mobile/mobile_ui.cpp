@@ -483,6 +483,88 @@ void main() {
             FragColor = vec4(col, a);
             return;
         }
+    } else if (mode > 14.5 && mode < 15.5) {
+        // Mode 15: Super Mario Galaxy / Wii glossy acrylic dome button (vUv in -1..1, y down)
+        // param: 0 = cosmic glass button tinted by vColor, 1 = pressed glowing flip dome,
+        //        2 = pearl-white Wii Nunchuk/Wiimote acrylic cap (tinted softly by vColor).
+        float d = length(vUv);
+        float fw = fwidth(d);
+        if (fw < 0.002) fw = 0.008;
+        float disc = smoothstep(1.0, 1.0 - fw * 1.4, d);
+        if (disc <= 0.002) discard;
+
+        vec2 p = vUv;
+        float y01 = clamp((p.y + 1.0) * 0.5, 0.0, 1.0);
+        // Spherical dome edge bevel (subtle darkening toward rim, brighter core)
+        float bevel = smoothstep(1.0, 0.58, d);
+        // Signature curved Wii top glass reflection crescent (pausemenu.brlyt PicShine)
+        vec2 hp = vec2(p.x * 1.08, (p.y + 0.42) * 1.85);
+        float hd = length(hp);
+        float glossMask = smoothstep(0.82, 0.34, hd) * smoothstep(0.06, -0.22, p.y) * smoothstep(0.96, 0.72, d);
+        // Soft bottom caustic / inner rim bounce glow
+        vec2 bp = vec2(p.x * 0.92, (p.y - 0.68) * 1.75);
+        float bounce = smoothstep(0.88, 0.15, length(bp)) * smoothstep(0.98, 0.74, d);
+
+        vec3 col;
+        float outA = vColor.a * disc;
+        if (param > 1.5) {
+            // Pearl-white Wii acrylic cap (joystick puck & '+' button)
+            vec3 topPearl = vec3(1.0, 1.0, 1.0);
+            vec3 botIce = mix(vec3(0.74, 0.88, 1.0), vColor.rgb, 0.25);
+            col = mix(topPearl, botIce, smoothstep(0.08, 0.92, y01));
+            col = mix(col * 0.82, col, bevel);
+            col = mix(col, vec3(1.0), glossMask * 0.65);
+            col = mix(col, mix(vec3(1.0), vColor.rgb, 0.45), bounce * 0.38);
+        } else if (param > 0.5) {
+            // Pressed glowing Wii flip (bright bottom radiance + icy white highlight!)
+            vec3 topCol = mix(vColor.rgb * 0.68, vec3(1.0), 0.18);
+            vec3 botCol = mix(vColor.rgb, vec3(0.92, 0.99, 1.0), 0.42);
+            col = mix(topCol, botCol, smoothstep(0.0, 0.85, y01));
+            col = mix(col, vec3(1.0), glossMask * 0.52);
+            col = mix(col, vec3(1.0), bounce * 0.45);
+        } else {
+            // Idle cosmic-glass dome: deep space-blue/accent core + bright accent bounce & glass arc
+            vec3 deepCore = mix(vec3(0.04, 0.10, 0.22), vColor.rgb * 0.52, 0.48);
+            vec3 midTint  = mix(vec3(0.07, 0.18, 0.34), vColor.rgb * 0.80, 0.58);
+            col = mix(midTint, deepCore, smoothstep(0.05, 0.72, y01));
+            col = mix(col, mix(vColor.rgb, vec3(0.88, 0.97, 1.0), 0.35), bounce * 0.55);
+            col = mix(col, vec3(1.0), glossMask * 0.46);
+            // Subtle crisp inner glass bevel near perimeter
+            float rimShade = smoothstep(0.76, 0.98, d);
+            col = mix(col, mix(vColor.rgb, vec3(1.0), 0.45), rimShade * 0.36);
+        }
+        FragColor = vec4(clamp(col, 0.0, 1.0), outA);
+        return;
+    } else if (mode > 15.5 && mode < 16.5) {
+        // Mode 16: Seamless Wii Remote '+' Cross SDF (zero double-alpha overlap!)
+        // vUv in [-1..1], y down. param: 0 = glossy pearl-ice fill, 1 = Wii sky-blue rim pass, 2 = soft shadow pass.
+        vec2 p = abs(vUv);
+        vec2 qH = p - vec2(0.76, 0.24);
+        vec2 qV = p - vec2(0.24, 0.76);
+        float dH = length(max(qH, 0.0)) + min(max(qH.x, qH.y), 0.0) - 0.11;
+        float dV = length(max(qV, 0.0)) + min(max(qV.x, qV.y), 0.0) - 0.11;
+        float d = min(dH, dV);
+        float fw = fwidth(d);
+        if (fw < 0.002) fw = 0.008;
+        if (param > 1.5) {
+            float a = smoothstep(0.06, -0.06, d) * vColor.a;
+            if (a <= 0.002) discard;
+            FragColor = vec4(vColor.rgb, a);
+            return;
+        } else if (param > 0.5) {
+            float a = smoothstep(0.055, 0.055 - fw * 1.4, d) * vColor.a;
+            if (a <= 0.002) discard;
+            FragColor = vec4(vColor.rgb, a);
+            return;
+        } else {
+            float a = smoothstep(0.0, -fw * 1.4, d) * vColor.a;
+            if (a <= 0.002) discard;
+            float y01 = clamp((vUv.y + 0.87) / 1.74, 0.0, 1.0);
+            vec3 fillCol = mix(vec3(1.0, 1.0, 1.0), vec3(0.78, 0.91, 1.0), y01) * vColor.rgb;
+            float gloss = smoothstep(0.22, -0.45, vUv.y) * smoothstep(-0.88, -0.58, vUv.y) * 0.22;
+            FragColor = vec4(clamp(fillCol + gloss, 0.0, 1.0), a);
+            return;
+        }
     } else {
         // Mode 0: Rounded rectangle with exact aspect ratio
         if (param > 0.0) {
@@ -1016,6 +1098,9 @@ bool UIOverlay::handleBackButton() {
     if (mEditLayoutMode) {
         mEditLayoutMode = false;
         mDraggingCluster = 0;
+        mDragPointerId = -1;
+        mEditSavePressed = false;
+        mEditResetPressed = false;
         if (!mSavePath.empty()) {
             mSettings.save(mSavePath);
         }
@@ -1351,6 +1436,226 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         return AMotionEvent_getX(event, idx) + touchShiftX;
     };
 
+    // Handle Edit Layout Mode BEFORE menu/title screen touch routing so editing works
+    // seamlessly even when launched from the Pause Menu or Title Screen!
+    if (mEditLayoutMode) {
+        float barW = std::min(w - 32.0f * uiScale, 460.0f * uiScale);
+        float barH = 92.0f * uiScale;
+        float barX0 = (w - barW) * 0.5f;
+        float barY0 = 18.0f * uiScale;
+        float btnW = 136.0f * uiScale;
+        float btnH = 38.0f * uiScale;
+        float btnGap = 18.0f * uiScale;
+        float saveX0 = w * 0.5f - btnW - btnGap * 0.5f;
+        float rstX0 = w * 0.5f + btnGap * 0.5f;
+        float btnY0 = barY0 + barH - btnH - 12.0f * uiScale;
+        float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
+
+        auto findPointerIdx = [&](int32_t targetId) -> int {
+            for (size_t i = 0; i < pointerCount; i++) {
+                if (AMotionEvent_getPointerId(event, i) == targetId) return (int)i;
+            }
+            return -1;
+        };
+
+        if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+            float px = getTouchX(pointerIndex);
+            float py = AMotionEvent_getY(event, pointerIndex);
+            int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
+
+            // Top bar Save button
+            if (px >= saveX0 - 6.0f * uiScale && px <= saveX0 + btnW + 6.0f * uiScale &&
+                py >= btnY0 - 6.0f * uiScale && py <= btnY0 + btnH + 6.0f * uiScale) {
+                mEditSavePressed = true;
+                mEditResetPressed = false;
+                mDragPointerId = pid;
+                mDraggingCluster = 6; // Save button press
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mDirty = true;
+                return true;
+            }
+            // Top bar Reset button
+            if (px >= rstX0 - 6.0f * uiScale && px <= rstX0 + btnW + 6.0f * uiScale &&
+                py >= btnY0 - 6.0f * uiScale && py <= btnY0 + btnH + 6.0f * uiScale) {
+                mEditResetPressed = true;
+                mEditSavePressed = false;
+                mDragPointerId = pid;
+                mDraggingCluster = 7; // Reset button press
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mDirty = true;
+                return true;
+            }
+            // Swallow taps elsewhere on the top bar card so they don't accidentally drag controls
+            if (px >= barX0 && px <= barX0 + barW && py >= barY0 && py <= barY0 + barH) {
+                mDirty = true;
+                return true;
+            }
+
+            if (mSettings.showFpsCounter) {
+                float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
+                computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
+                float handleX = fpsX + fpsW + 2.0f * baseDpi;
+                float handleY = fpsY + fpsH + 2.0f * baseDpi;
+                float dHandle2 = (px - handleX) * (px - handleX) + (py - handleY) * (py - handleY);
+                if (dHandle2 <= (30.0f * baseDpi) * (30.0f * baseDpi)) {
+                    mDraggingCluster = 5; // FPS resize handle
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialFpsScale = mSettings.fpsScale;
+                    mFpsBasePillW = fpsBaseW;
+                    mDirty = true;
+                    return true;
+                }
+                if (px >= fpsX - 16.0f * baseDpi && px <= fpsX + fpsW + 16.0f * baseDpi &&
+                    py >= fpsY - 16.0f * baseDpi && py <= fpsY + fpsH + 16.0f * baseDpi) {
+                    float fpsInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
+                    float baseX = 70.0f * baseDpi + fpsInset;
+                    float baseY = 26.0f * baseDpi;
+                    mDraggingCluster = 4; // FPS position
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialFpsOfsX = fpsX - baseX;
+                    mInitialFpsOfsY = fpsY - baseY;
+                    mDirty = true;
+                    return true;
+                }
+            }
+
+            if (mSettings.showControls && mDraggingCluster == 0) {
+                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
+                float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
+                float curDpadX = baseDpadX + mSettings.dpadOffsetX;
+                float curDpadY = baseDpadY + mSettings.dpadOffsetY;
+
+                float curStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
+                float curStickY = h - 175.0f * scale + mSettings.stickOffsetY;
+
+                float btnClusterX = (w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX) - 52.0f * scale;
+                float btnClusterY = (h - 160.0f * scale + mSettings.buttonOffsetY) - 52.0f * scale;
+
+                float dDpad2 = (px - curDpadX) * (px - curDpadX) + (py - curDpadY) * (py - curDpadY);
+                float dStick2 = (px - curStickX) * (px - curStickX) + (py - curStickY) * (py - curStickY);
+                float dBtn2 = (px - btnClusterX) * (px - btnClusterX) + (py - btnClusterY) * (py - btnClusterY);
+
+                if (mSettings.showDpad && dDpad2 <= (86.0f * scale) * (86.0f * scale)) {
+                    mDraggingCluster = 3; // D-Pad
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialDpadOfsX = mSettings.dpadOffsetX;
+                    mInitialDpadOfsY = mSettings.dpadOffsetY;
+                } else if (dStick2 <= (132.0f * scale) * (132.0f * scale)) {
+                    mDraggingCluster = 1; // stick
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialStickOfsX = mSettings.stickOffsetX;
+                    mInitialStickOfsY = mSettings.stickOffsetY;
+                } else if (dBtn2 <= (175.0f * scale) * (175.0f * scale)) {
+                    mDraggingCluster = 2; // button cluster
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialBtnOfsX = mSettings.buttonOffsetX;
+                    mInitialBtnOfsY = mSettings.buttonOffsetY;
+                } else if (px < w * 0.40f) {
+                    mDraggingCluster = 1;
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialStickOfsX = mSettings.stickOffsetX;
+                    mInitialStickOfsY = mSettings.stickOffsetY;
+                } else {
+                    mDraggingCluster = 2;
+                    mDragPointerId = pid;
+                    mDragStartX = px;
+                    mDragStartY = py;
+                    mInitialBtnOfsX = mSettings.buttonOffsetX;
+                    mInitialBtnOfsY = mSettings.buttonOffsetY;
+                }
+            }
+            mDirty = true;
+            return true;
+        } else if (action == AMOTION_EVENT_ACTION_MOVE && mDraggingCluster > 0) {
+            int pIdx = (mDragPointerId >= 0) ? findPointerIdx(mDragPointerId) : 0;
+            if (pIdx < 0) return true;
+            float px = getTouchX((size_t)pIdx);
+            float py = AMotionEvent_getY(event, (size_t)pIdx);
+            if (mDraggingCluster == 1) {
+                mSettings.stickOffsetX = mInitialStickOfsX + (px - mDragStartX);
+                mSettings.stickOffsetY = mInitialStickOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 2) {
+                mSettings.buttonOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.buttonOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 3) {
+                mSettings.dpadOffsetX = mInitialDpadOfsX + (px - mDragStartX);
+                mSettings.dpadOffsetY = mInitialDpadOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 4) {
+                float fpsInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
+                float baseX = 70.0f * baseDpi + fpsInset;
+                float baseY = 26.0f * baseDpi;
+                float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
+                computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
+                float minX = 6.0f * baseDpi;
+                float minY = 6.0f * baseDpi;
+                float maxX = std::max(minX, w - fpsW - 6.0f * baseDpi);
+                float maxY = std::max(minY, h - fpsH - 6.0f * baseDpi);
+                mSettings.fpsOffsetX = std::max(minX - baseX, std::min(maxX - baseX, mInitialFpsOfsX + (px - mDragStartX)));
+                mSettings.fpsOffsetY = std::max(minY - baseY, std::min(maxY - baseY, mInitialFpsOfsY + (py - mDragStartY)));
+            } else if (mDraggingCluster == 5) {
+                float dx = px - mDragStartX;
+                float dy = py - mDragStartY;
+                float newScale = mInitialFpsScale + (dx + dy * 0.5f) / std::max(40.0f, mFpsBasePillW);
+                mSettings.fpsScale = std::max(0.60f, std::min(2.20f, newScale));
+            }
+            mDirty = true;
+            return true;
+        } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL ||
+                   (action == AMOTION_EVENT_ACTION_POINTER_UP && AMotionEvent_getPointerId(event, pointerIndex) == mDragPointerId)) {
+            int cluster = mDraggingCluster;
+            float px = getTouchX(pointerIndex);
+            float py = AMotionEvent_getY(event, pointerIndex);
+            mDraggingCluster = 0;
+            mDragPointerId = -1;
+            mEditSavePressed = false;
+            mEditResetPressed = false;
+            if (action != AMOTION_EVENT_ACTION_CANCEL) {
+                if (cluster == 6 &&
+                    px >= saveX0 - 12.0f * uiScale && px <= saveX0 + btnW + 12.0f * uiScale &&
+                    py >= btnY0 - 12.0f * uiScale && py <= btnY0 + btnH + 12.0f * uiScale) {
+                    mEditLayoutMode = false;
+                    mSuppressTouchUntilUp = true;
+                    resetLiveTouchState();
+                    if (!mSavePath.empty()) mSettings.save(mSavePath);
+                    port_play_ui_se(PORT_UI_SE_DECIDE);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                } else if (cluster == 7 &&
+                           px >= rstX0 - 12.0f * uiScale && px <= rstX0 + btnW + 12.0f * uiScale &&
+                           py >= btnY0 - 12.0f * uiScale && py <= btnY0 + btnH + 12.0f * uiScale) {
+                    mSettings.stickOffsetX = 0.0f;
+                    mSettings.stickOffsetY = 0.0f;
+                    mSettings.buttonOffsetX = 0.0f;
+                    mSettings.buttonOffsetY = 0.0f;
+                    mSettings.dpadOffsetX = 0.0f;
+                    mSettings.dpadOffsetY = 0.0f;
+                    mSettings.fpsOffsetX = 0.0f;
+                    mSettings.fpsOffsetY = 0.0f;
+                    mSettings.fpsScale = 1.0f;
+                    if (!mSavePath.empty()) mSettings.save(mSavePath);
+                    port_play_ui_se(PORT_UI_SE_CANCEL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                } else if (cluster >= 1 && cluster <= 5) {
+                    if (!mSavePath.empty()) mSettings.save(mSavePath);
+                }
+            }
+            mDirty = true;
+            return true;
+        }
+        return true;
+    }
+
     // Settings buttons belong strictly on Title Screen & Pause Menu (NEVER floating during active gameplay!)
     if (!mSettingsOpen && mDrawerAnim < 0.15f) {
         PortGameHudInfo hud{};
@@ -1485,144 +1790,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         mBtnWarpPressed = false;
     }
 
-    // Handle Edit Layout Mode
-    if (mEditLayoutMode) {
-        if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-            float px = AMotionEvent_getX(event, pointerIndex);
-            float py = AMotionEvent_getY(event, pointerIndex);
-
-            // Check Top buttons: Save or Reset
-            float saveBtnX = w * 0.5f - 110.0f, saveBtnY = 50.0f;
-            if (px >= saveBtnX && px <= saveBtnX + 100.0f && py >= saveBtnY && py <= saveBtnY + 50.0f) {
-                mEditLayoutMode = false;
-                mSuppressTouchUntilUp = true;
-                resetLiveTouchState();
-                if (!mSavePath.empty()) mSettings.save(mSavePath);
-                mDirty = true;
-                return true;
-            }
-            float rstBtnX = w * 0.5f + 10.0f, rstBtnY = 50.0f;
-            if (px >= rstBtnX && px <= rstBtnX + 100.0f && py >= rstBtnY && py <= rstBtnY + 50.0f) {
-                mSettings.stickOffsetX = 0.0f;
-                mSettings.stickOffsetY = 0.0f;
-                mSettings.buttonOffsetX = 0.0f;
-                mSettings.buttonOffsetY = 0.0f;
-                mSettings.dpadOffsetX = 0.0f;
-                mSettings.dpadOffsetY = 0.0f;
-                mSettings.fpsOffsetX = 0.0f;
-                mSettings.fpsOffsetY = 0.0f;
-                mSettings.fpsScale = 1.0f;
-                if (!mSavePath.empty()) mSettings.save(mSavePath);
-                mDirty = true;
-                return true;
-            }
-
-            if (mSettings.showFpsCounter) {
-                float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
-                computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
-                float handleX = fpsX + fpsW + 2.0f * uiScale;
-                float handleY = fpsY + fpsH + 2.0f * uiScale;
-                float dHandle2 = (px - handleX) * (px - handleX) + (py - handleY) * (py - handleY);
-                if (dHandle2 <= (28.0f * uiScale) * (28.0f * uiScale)) {
-                    mDraggingCluster = 5; // FPS resize handle
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialFpsScale = mSettings.fpsScale;
-                    mFpsBasePillW = fpsBaseW;
-                    mDirty = true;
-                    return true;
-                }
-                if (px >= fpsX - 14.0f * uiScale && px <= fpsX + fpsW + 14.0f * uiScale &&
-                    py >= fpsY - 14.0f * uiScale && py <= fpsY + fpsH + 14.0f * uiScale) {
-                    float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
-                    float baseX = 70.0f * uiScale + cutoutInset;
-                    float baseY = 26.0f * uiScale;
-                    mDraggingCluster = 4; // FPS position
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialFpsOfsX = fpsX - baseX;
-                    mInitialFpsOfsY = fpsY - baseY;
-                    mDirty = true;
-                    return true;
-                }
-            }
-
-            // Start dragging stick cluster, button cluster, or D-Pad cluster
-            if (mSettings.showControls) {
-                float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
-                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
-                float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
-                float curDpadX = baseDpadX + mSettings.dpadOffsetX;
-                float curDpadY = baseDpadY + mSettings.dpadOffsetY;
-
-                float curStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
-                float curStickY = h - 175.0f * scale + mSettings.stickOffsetY;
-
-                float dDpad2 = (px - curDpadX) * (px - curDpadX) + (py - curDpadY) * (py - curDpadY);
-                float dStick2 = (px - curStickX) * (px - curStickX) + (py - curStickY) * (py - curStickY);
-
-                if (mSettings.showDpad && dDpad2 <= (95.0f * scale) * (95.0f * scale)) {
-                    mDraggingCluster = 3; // D-Pad
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialDpadOfsX = mSettings.dpadOffsetX;
-                    mInitialDpadOfsY = mSettings.dpadOffsetY;
-                } else if (dStick2 <= (140.0f * scale) * (140.0f * scale) || px < w * 0.40f) {
-                    mDraggingCluster = 1; // stick
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialStickOfsX = mSettings.stickOffsetX;
-                    mInitialStickOfsY = mSettings.stickOffsetY;
-                } else {
-                    mDraggingCluster = 2; // button cluster
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialBtnOfsX = mSettings.buttonOffsetX;
-                    mInitialBtnOfsY = mSettings.buttonOffsetY;
-                }
-            }
-            mDirty = true;
-            return true;
-        } else if (action == AMOTION_EVENT_ACTION_MOVE) {
-            float px = AMotionEvent_getX(event, 0);
-            float py = AMotionEvent_getY(event, 0);
-            if (mDraggingCluster == 1) {
-                mSettings.stickOffsetX = mInitialStickOfsX + (px - mDragStartX);
-                mSettings.stickOffsetY = mInitialStickOfsY + (py - mDragStartY);
-            } else if (mDraggingCluster == 2) {
-                mSettings.buttonOffsetX = mInitialBtnOfsX + (px - mDragStartX);
-                mSettings.buttonOffsetY = mInitialBtnOfsY + (py - mDragStartY);
-            } else if (mDraggingCluster == 3) {
-                mSettings.dpadOffsetX = mInitialDpadOfsX + (px - mDragStartX);
-                mSettings.dpadOffsetY = mInitialDpadOfsY + (py - mDragStartY);
-            } else if (mDraggingCluster == 4) {
-                float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
-                float baseX = 70.0f * uiScale + cutoutInset;
-                float baseY = 26.0f * uiScale;
-                float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
-                computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
-                float minX = 6.0f * uiScale;
-                float minY = 6.0f * uiScale;
-                float maxX = std::max(minX, w - fpsW - 6.0f * uiScale);
-                float maxY = std::max(minY, h - fpsH - 6.0f * uiScale);
-                mSettings.fpsOffsetX = std::max(minX - baseX, std::min(maxX - baseX, mInitialFpsOfsX + (px - mDragStartX)));
-                mSettings.fpsOffsetY = std::max(minY - baseY, std::min(maxY - baseY, mInitialFpsOfsY + (py - mDragStartY)));
-            } else if (mDraggingCluster == 5) {
-                float dx = px - mDragStartX;
-                float dy = py - mDragStartY;
-                float newScale = mInitialFpsScale + (dx + dy * 0.5f) / std::max(40.0f, mFpsBasePillW);
-                mSettings.fpsScale = std::max(0.60f, std::min(2.20f, newScale));
-            }
-            mDirty = true;
-            return true;
-        } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
-            mDraggingCluster = 0;
-            if (!mSavePath.empty()) mSettings.save(mSavePath);
-            mDirty = true;
-            return true;
-        }
-        return true;
-    }
+    // (Old Edit Layout block moved above menu/title routing so it works everywhere!)
 
     // Handle Full-Screen Observatory Settings Touches (Hitbox-driven)
     if (mSettingsOpen) {
@@ -1820,6 +1988,11 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             case HIT_LAYOUT_EDIT:
                 mSettingsOpen = false;
                 mEditLayoutMode = true;
+                mDraggingCluster = 0;
+                mDragPointerId = -1;
+                mEditSavePressed = false;
+                mEditResetPressed = false;
+                mSuppressTouchUntilUp = true;
                 port_play_ui_se(PORT_UI_SE_DECIDE);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
@@ -1991,6 +2164,11 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 mSwAnimFpsCounter = 1.0f;
                 mSettingsOpen = false;
                 mEditLayoutMode = true;
+                mDraggingCluster = 0;
+                mDragPointerId = -1;
+                mEditSavePressed = false;
+                mEditResetPressed = false;
+                mSuppressTouchUntilUp = true;
                 port_play_ui_se(PORT_UI_SE_DECIDE);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
@@ -3340,15 +3518,16 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     port_game_get_storybook_state(&sbActive, &sbWaitTap, &sbNormX, &sbNormY);
 
     // -------------------------------------------------------------
-    // Draw On-Screen Controls (HUD) - HIDDEN on ALL real SMG UI menus & Starting Storybook!
-    // (Title Screen, File Select, Pause Menu, Yes/No, Galaxy Select, Galaxy Map, Picture Book, PrologueDemo)
+    // Draw On-Screen Controls (HUD) - Authentic Super Mario Galaxy / Wii Style!
+    // Hidden on real SMG UI menus & Starting Storybook, ALWAYS shown live during Edit Layout Mode!
     // -------------------------------------------------------------
-    if (mSettings.showControls && mDrawerAnim < 0.98f && !liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting && !sbActive) {
-        float hudOp = op * (1.0f - mDrawerAnim * 0.75f);
+    bool showLiveControls = mEditLayoutMode || (!liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting && !sbActive);
+    if (mSettings.showControls && mDrawerAnim < 0.98f && showLiveControls) {
+        float hudOp = mEditLayoutMode ? std::max(0.85f, op) : (op * (1.0f - mDrawerAnim * 0.75f));
         float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
 
         // ---------------------------------------------------------
-        // 1. Virtual Joystick - Precision Minimalist Reticle & Laser Tether
+        // 1. Virtual Joystick - Wii Nunchuk Analog Gate & Cosmic Cyan Trail
         // ---------------------------------------------------------
         float defaultStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
         float defaultStickY = h - 175.0f * scale + mSettings.stickOffsetY;
@@ -3357,161 +3536,175 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         float knobX = (mStickPointerId >= 0) ? mStickKnobX : baseX;
         float knobY = (mStickPointerId >= 0) ? mStickKnobY : baseY;
         float baseR = 95.0f * scale;
-        float knobR = 38.0f * scale;
+        float knobR = 40.0f * scale;
         bool stickActive = (mStickPointerId >= 0);
 
-        // Base Plate: Translucent dark glass disc
-        drawCircle(baseX, baseY, baseR, rgba(0.05f, 0.07f, 0.11f, hudOp * 0.28f));
+        // Soft ambient drop shadow & cosmic midnight-blue gate disc
+        drawCircle(baseX, baseY + 3.0f * scale, baseR * 1.03f, rgba(0.0f, 0.0f, 0.0f, hudOp * 0.28f));
+        drawCircle(baseX, baseY, baseR, rgba(0.03f, 0.11f, 0.22f, hudOp * 0.36f));
+        // Subtle glossy top-half inner glass highlight
+        drawRing(baseX, baseY, baseR * 0.92f, 0.96f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.22f));
+        // Crisp Wii sky-blue outer halo rim (brightens while steering!)
+        Color gateRim = stickActive ? rgba(0.28f, 0.84f, 1.0f, hudOp * 0.95f) : rgba(0.0f, 0.627f, 1.0f, hudOp * 0.68f);
+        drawRing(baseX, baseY, baseR, 0.935f, gateRim);
 
-        // Outer Reticle: Razor-thin anti-aliased ring
-        drawRing(baseX, baseY, baseR, 0.96f, rgba(0.60f, 0.80f, 1.0f, hudOp * 0.45f));
+        // Octagonal Wii Nunchuk Gate Notches (8 cardinal + diagonal ticks)
+        float tickIn = baseR * 0.81f;
+        float tickOut = baseR * 0.93f;
+        for (int n = 0; n < 8; n++) {
+            float ang = (float)n * 0.78539816f;
+            float ca = cosf(ang), sa = sinf(ang);
+            bool cardinal = (n % 2 == 0);
+            float tw = (cardinal ? 2.4f : 1.5f) * scale;
+            Color tc = cardinal ? rgba(0.84f, 0.95f, 1.0f, hudOp * 0.68f) : rgba(0.55f, 0.82f, 1.0f, hudOp * 0.38f);
+            drawLine(baseX + ca * tickIn, baseY + sa * tickIn, baseX + ca * tickOut, baseY + sa * tickOut, tw, tc);
+        }
 
-        // Cardinal Precision Orientation Ticks (N, S, E, W)
-        float tickIn = baseR * 0.84f;
-        float tickOut = baseR * 0.95f;
-        float tickW = 2.0f * scale;
-        Color tickCol = rgba(0.75f, 0.88f, 1.0f, hudOp * 0.50f);
-        drawLine(baseX, baseY - tickOut, baseX, baseY - tickIn, tickW, tickCol); // N
-        drawLine(baseX, baseY + tickIn, baseX, baseY + tickOut, tickW, tickCol); // S
-        drawLine(baseX - tickOut, baseY, baseX - tickIn, baseY, tickW, tickCol); // W
-        drawLine(baseX + tickIn, baseY, baseX + tickOut, baseY, tickW, tickCol); // E
+        // Inner cosmic orbit ring & soft center star target
+        drawRing(baseX, baseY, 17.0f * scale, 0.88f, rgba(0.45f, 0.80f, 1.0f, hudOp * 0.32f));
+        drawCircle(baseX, baseY, 3.0f * scale, rgba(0.85f, 0.96f, 1.0f, hudOp * 0.58f));
 
-        // Deadzone Center Target: Minimalist ring & center micro-dot
-        drawRing(baseX, baseY, 13.0f * scale, 0.86f, rgba(0.50f, 0.70f, 1.0f, hudOp * 0.35f));
-        drawCircle(baseX, baseY, 2.5f * scale, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.60f));
-
-        // Dynamic Luminous Laser Tether (Center to Knob deflection vector)
+        // Glowing Star-Bit cyan tether + midpoint Luma sparkle while deflected
         float sDx = knobX - baseX;
         float sDy = knobY - baseY;
         float sDist = sqrtf(sDx * sDx + sDy * sDy);
         if (sDist > 5.0f * scale) {
-            // Soft cyan outer glow tether
-            drawLine(baseX, baseY, knobX, knobY, 3.2f * scale, rgba(0.22f, 0.74f, 0.97f, hudOp * 0.65f));
-            // Crisp white core laser beam
-            drawLine(baseX, baseY, knobX, knobY, 1.4f * scale, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.85f));
+            drawLine(baseX, baseY, knobX, knobY, 6.0f * scale, rgba(0.0f, 0.65f, 1.0f, hudOp * 0.35f));
+            drawLine(baseX, baseY, knobX, knobY, 2.6f * scale, rgba(0.55f, 0.90f, 1.0f, hudOp * 0.85f));
+            drawLine(baseX, baseY, knobX, knobY, 1.2f * scale, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.95f));
+            drawSparkle((baseX + knobX) * 0.5f, (baseY + knobY) * 0.5f, 8.0f * scale, rgba(1.0f, 0.95f, 0.65f, hudOp * 0.85f), sDist * 0.02f);
         }
 
-        // Floating Frosted Thumb Puck
-        float kpR = stickActive ? (knobR * 1.04f) : knobR;
-        // Knob base disc
-        drawCircle(knobX, knobY, kpR, rgba(0.09f, 0.13f, 0.22f, hudOp * (stickActive ? 0.85f : 0.65f)));
-        // Outer glowing rim
-        Color knobRim = stickActive ? rgba(0.22f, 0.74f, 0.97f, hudOp * 0.95f) : rgba(0.60f, 0.80f, 1.0f, hudOp * 0.65f);
-        drawRing(knobX, knobY, kpR, 0.90f, knobRim);
-        // Inner concentric thumb groove ring
-        drawRing(knobX, knobY, kpR * 0.68f, 0.93f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.35f));
-        // Center tactile micro-dot
-        drawCircle(knobX, knobY, 3.0f * scale, stickActive ? rgba(0.22f, 0.74f, 0.97f, hudOp * 0.95f) : rgba(1.0f, 1.0f, 1.0f, hudOp * 0.50f));
+        // Glossy Pearl-White Wii Nunchuk Thumb Puck (Mode 15 param=2.0)
+        float kpR = stickActive ? (knobR * 1.05f) : knobR;
+        drawCircle(knobX, knobY + 3.0f * scale, kpR * 1.04f, rgba(0.0f, 0.0f, 0.0f, hudOp * 0.34f));
+        drawRing(knobX, knobY, kpR * 1.07f, 0.89f, stickActive ? rgba(0.28f, 0.86f, 1.0f, hudOp * 0.96f) : rgba(0.0f, 0.627f, 1.0f, hudOp * 0.78f));
+        addQuad(knobX - kpR, knobY - kpR, knobX + kpR, knobY + kpR,
+                -1.0f, -1.0f, 1.0f, 1.0f, rgba(0.20f, 0.72f, 1.0f, hudOp * (stickActive ? 0.95f : 0.82f)), 15.0f, 2.0f);
+        // Subtle tactile concave thumb groove ring + glowing center star dot
+        drawRing(knobX, knobY, kpR * 0.62f, 0.91f, rgba(0.0f, 0.55f, 0.92f, hudOp * 0.35f));
+        drawStar(knobX, knobY, kpR * 0.24f, stickActive ? rgba(0.0f, 0.627f, 1.0f, hudOp * 0.95f) : rgba(0.18f, 0.58f, 0.90f, hudOp * 0.62f), 0.0f);
 
         // ---------------------------------------------------------
-        // 2. Action Buttons - Frosted Glass with Signature Micro-Accents
+        // 2. Action Buttons - Authentic Glossy Wii / SMG Dome Caps
         // ---------------------------------------------------------
         float btnBaseX = w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX;
         float btnBaseY = h - 160.0f * scale + mSettings.buttonOffsetY;
 
-        auto drawModernButton = [&](float cx, float cy, float r, const char* label, uint32_t accentHex, bool pressed, int specialGlyph = 0) {
-            float pr = pressed ? (r * 0.93f) : r;
-            float baseAlpha = pressed ? (hudOp * 0.88f) : (hudOp * 0.36f);
-            float borderAlpha = pressed ? (hudOp * 0.98f) : (hudOp * 0.65f);
-            float ringAlpha = pressed ? (hudOp * 0.85f) : (hudOp * 0.25f);
+        auto drawGalaxyButton = [&](float cx, float cy, float r, const char* label, uint32_t rimHex, uint32_t domeHex,
+                                    bool pressed, int specialGlyph = 0) {
+            float scP = pressed ? 0.94f : 1.0f;
+            float pr = r * scP;
+            float shOfs = (pressed ? 1.5f : 3.5f) * scale;
+            Color rimCol = hexColor(rimHex, hudOp * (pressed ? 1.0f : 0.86f));
+            Color domeCol = hexColor(domeHex, hudOp * (pressed ? 0.96f : 0.76f));
 
-            // Frosted dark glass base plate
-            Color baseBg = pressed ? hexColor(accentHex, baseAlpha) : rgba(0.06f, 0.08f, 0.13f, baseAlpha);
-            drawCircle(cx, cy, pr, baseBg);
+            // 1. Soft drop shadow
+            drawCircle(cx, cy + shOfs, pr * 1.04f, rgba(0.0f, 0.0f, 0.0f, hudOp * 0.34f));
+            // 2. Luminous Wii outer bezel halo (glows crisp white-cyan on press!)
+            if (pressed) {
+                drawRing(cx, cy, pr * 1.15f, 0.82f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.38f));
+            }
+            drawRing(cx, cy, pr * 1.04f, 0.87f, pressed ? rgba(1.0f, 1.0f, 1.0f, hudOp * 0.98f) : rimCol);
+            // 3. Mode 15 glossy acrylic dome (param=2 pearl-white for '+', param=1 pressed flip, param=0 cosmic glass)
+            float modeParam = (specialGlyph == 2 && !pressed) ? 2.0f : (pressed ? 1.0f : 0.0f);
+            addQuad(cx - pr, cy - pr, cx + pr, cy + pr, -1.0f, -1.0f, 1.0f, 1.0f, domeCol, 15.0f, modeParam);
+            // 4. Crisp inner glass specular ring
+            drawRing(cx, cy, pr * 0.91f, 0.955f, rgba(1.0f, 1.0f, 1.0f, hudOp * (pressed ? 0.72f : 0.36f)));
 
-            // Thin luminous perimeter ring (1.5px)
-            Color outerRing = pressed ? rgba(1.0f, 1.0f, 1.0f, borderAlpha) : hexColor(accentHex, borderAlpha);
-            drawRing(cx, cy, pr, 0.92f, outerRing);
+            // 5. Sharp shadowed Mario Galaxy glyph / typography
+            Color shCol = rgba(0.0f, 0.08f, 0.20f, hudOp * (specialGlyph == 2 && !pressed ? 0.20f : 0.55f));
+            Color glyphCol = (specialGlyph == 2 && !pressed)
+                                 ? rgba(0.04f, 0.38f, 0.68f, hudOp * 0.95f)
+                                 : rgba(1.0f, 1.0f, 1.0f, hudOp * 0.98f);
 
-            // Inner concentric frosted micro-ring
-            drawRing(cx, cy, pr * 0.80f, 0.95f, rgba(1.0f, 1.0f, 1.0f, ringAlpha));
-
-            // High-contrast clean glyph / typography
-            Color glyphCol = pressed ? rgba(1.0f, 1.0f, 1.0f, hudOp * 1.0f) : rgba(0.92f, 0.95f, 1.0f, hudOp * 0.92f);
-
-            if (specialGlyph == 1) { // SPIN: Procedural Cyclone glyph + clean micro-label
-                float iconR = pr * 0.44f;
-                drawCyclone(cx, cy - 5.0f * scale, iconR, glyphCol, 0.0f);
-                drawText("SPIN", cx, cy + pr * 0.58f, 0.26f * scale, glyphCol, 1);
-            } else if (specialGlyph == 2) { // PLUS (+): Modern precision cross
-                float armLen = pr * 0.38f;
-                float thick = 2.4f * scale;
-                drawLine(cx - armLen, cy, cx + armLen, cy, thick, glyphCol);
-                drawLine(cx, cy - armLen, cx, cy + armLen, thick, glyphCol);
-            } else { // Standard typography (A, B, Z)
-                float textSize = (r > 48.0f * scale) ? (0.64f * scale) : (0.54f * scale);
-                drawText(label, cx, cy + 11.0f * scale, textSize, glyphCol, 1);
+            if (specialGlyph == 1) { // SPIN: Double cosmic cyclone + mini Power Star + crisp micro-label
+                float iconR = pr * 0.48f;
+                drawCyclone(cx, cy - 6.0f * scale + 1.4f * scale, iconR, shCol, 0.0f);
+                drawCyclone(cx, cy - 6.0f * scale, iconR, glyphCol, 0.0f);
+                drawStar(cx, cy - 6.0f * scale, pr * 0.16f, rgba(1.0f, 0.92f, 0.32f, hudOp * 0.98f), 0.0f);
+                drawText("SPIN", cx, cy + pr * 0.62f + 1.4f * scale, 0.25f * scale, shCol, 1);
+                drawText("SPIN", cx, cy + pr * 0.62f, 0.25f * scale, glyphCol, 1);
+                // Signature tiny Luma sparkle on rim
+                drawSparkle(cx + pr * 0.72f, cy - pr * 0.66f, pr * 0.22f, rgba(1.0f, 0.95f, 0.58f, hudOp * (pressed ? 1.0f : 0.85f)), 0.0f);
+            } else if (specialGlyph == 2) { // PLUS (+): Seamless rounded Wii Remote '+' cross (Mode 16)
+                float pr2 = pr * 0.45f;
+                addQuad(cx - pr2, cy - pr2 + 1.4f * scale, cx + pr2, cy + pr2 + 1.4f * scale,
+                        -1.0f, -1.0f, 1.0f, 1.0f, shCol, 16.0f, 2.0f);
+                addQuad(cx - pr2, cy - pr2, cx + pr2, cy + pr2,
+                        -1.0f, -1.0f, 1.0f, 1.0f, glyphCol, 16.0f, 0.0f);
+            } else {
+                float textSize = (r > 48.0f * scale) ? (0.68f * scale) : (0.56f * scale);
+                drawText(label, cx, cy + 11.5f * scale + 2.0f * scale, textSize, shCol, 1);
+                drawText(label, cx, cy + 11.5f * scale, textSize, glyphCol, 1);
+                if (specialGlyph == 3) { // Star Bit Shoot sparkle accent on B!
+                    drawSparkle(cx + pr * 0.70f, cy - pr * 0.64f, pr * 0.22f, rgba(1.0f, 0.94f, 0.48f, hudOp * (pressed ? 1.0f : 0.88f)), 0.35f);
+                }
             }
         };
 
-        // Button A (Jump) - Luminous Electric Cyan (#38BDF8)
-        drawModernButton(btnBaseX, btnBaseY, 54.0f * scale, "A", 0x38BDF8, mBtnAPressed);
+        // Button A (Jump) - Iconic Wii Sky-Blue (#00A0FF)
+        drawGalaxyButton(btnBaseX, btnBaseY, 54.0f * scale, "A", 0x38C6FF, 0x0088F5, mBtnAPressed);
 
-        // Button B (Star Bit Shoot) - Luminous Star Amber (#FBBF24)
-        drawModernButton(btnBaseX - 120.0f * scale, btnBaseY + 25.0f * scale, 45.0f * scale, "B", 0xFBBF24, mBtnBPressed);
+        // Button B (Star Bit Shoot) - Comet / Star-Bit Gold (#FBBF24)
+        drawGalaxyButton(btnBaseX - 120.0f * scale, btnBaseY + 25.0f * scale, 45.0f * scale, "B", 0xFFE066, 0xE59A00, mBtnBPressed, 3);
 
-        // Button SPIN - Luminous Emerald Mint (#34D399) with Cyclone Glyph
-        drawModernButton(btnBaseX + 35.0f * scale, btnBaseY - 130.0f * scale, 48.0f * scale, "SPIN", 0x34D399, mBtnSpinPressed, 1);
+        // Button SPIN (Star Spin) - Luma Power-Star Yellow-Cyan (#FFD43B)
+        drawGalaxyButton(btnBaseX + 35.0f * scale, btnBaseY - 130.0f * scale, 48.0f * scale, "SPIN", 0xFFE680, 0x16B89A, mBtnSpinPressed, 1);
 
-        // Button Z (Crouch) - Luminous Lavender Violet (#A78BFA)
-        drawModernButton(btnBaseX - 90.0f * scale, btnBaseY - 105.0f * scale, 44.0f * scale, "Z", 0xA78BFA, mBtnZPressed);
+        // Button Z (Crouch / Ground Pound) - Nunchuk Twilight Violet-Blue (#818CF8)
+        drawGalaxyButton(btnBaseX - 90.0f * scale, btnBaseY - 105.0f * scale, 44.0f * scale, "Z", 0xA5B4FC, 0x5B5FEF, mBtnZPressed);
 
-        // Button + (Pause) - Minimalist Pearl Slate (#E2E8F0) with Vector Cross
-        drawModernButton(w - 70.0f * scale - cutoutInset, 70.0f * scale, 34.0f * scale, "+", 0x94A3B8, mBtnPlusPressed, 2);
+        // Button + (Pause) - Authentic Pearl-White Wii Remote '+' Button
+        drawGalaxyButton(w - 70.0f * scale - cutoutInset, 70.0f * scale, 34.0f * scale, "+", 0x00A0FF, 0x0090F0, mBtnPlusPressed, 2);
 
         // ---------------------------------------------------------
-        // 3. Camera D-Pad - Directional Precision Disc with Chevrons & Camera Icon
+        // 3. Camera D-Pad - Classic Sculpted Wii Remote '+' Cross Pad
         // ---------------------------------------------------------
         if (mSettings.showDpad) {
             float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
             float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
             float dpadX = baseDpadX + mSettings.dpadOffsetX;
             float dpadY = baseDpadY + mSettings.dpadOffsetY;
-            float dialR = 56.0f * scale;
-            float armDist = 36.0f * scale;
-            float chevronR = 14.0f * scale;
+            float dialR = 58.0f * scale;
+            float armDist = 34.0f * scale;
+            float chevronR = 13.0f * scale;
 
-            // Frosted circular dial plate
-            drawCircle(dpadX, dpadY, dialR, rgba(0.06f, 0.08f, 0.13f, hudOp * 0.32f));
+            // Cosmic midnight-blue backing disc + Wii sky-blue halo rim
+            drawCircle(dpadX, dpadY + 3.0f * scale, dialR * 1.03f, rgba(0.0f, 0.0f, 0.0f, hudOp * 0.30f));
+            drawCircle(dpadX, dpadY, dialR, rgba(0.03f, 0.11f, 0.22f, hudOp * 0.42f));
+            drawRing(dpadX, dpadY, dialR, 0.93f, rgba(0.0f, 0.627f, 1.0f, hudOp * 0.66f));
 
-            // Outer razor-thin precision ring
-            drawRing(dpadX, dpadY, dialR, 0.95f, rgba(0.55f, 0.75f, 1.0f, hudOp * 0.42f));
-
-            // Quadrant division hairlines (45 deg diagonals)
-            float divInner = 20.0f * scale;
-            float divOuter = dialR * 0.88f;
-            float diag = 0.7071f;
-            Color divCol = rgba(1.0f, 1.0f, 1.0f, hudOp * 0.16f);
-            drawLine(dpadX + divInner * diag, dpadY + divInner * diag, dpadX + divOuter * diag, dpadY + divOuter * diag, 1.4f * scale, divCol);
-            drawLine(dpadX - divInner * diag, dpadY + divInner * diag, dpadX - divOuter * diag, dpadY + divOuter * diag, 1.4f * scale, divCol);
-            drawLine(dpadX + divInner * diag, dpadY - divInner * diag, dpadX + divOuter * diag, dpadY - divOuter * diag, 1.4f * scale, divCol);
-            drawLine(dpadX - divInner * diag, dpadY - divInner * diag, dpadX - divOuter * diag, dpadY - divOuter * diag, 1.4f * scale, divCol);
+            // Seamless sculpted Wii '+' Cross silhouette (Mode 16 SDF: zero center double-alpha seam!)
+            float crossR = 54.0f * scale;
+            addQuad(dpadX - crossR, dpadY - crossR + 2.8f * scale, dpadX + crossR, dpadY + crossR + 2.8f * scale,
+                    -1.0f, -1.0f, 1.0f, 1.0f, rgba(0.0f, 0.0f, 0.0f, hudOp * 0.32f), 16.0f, 2.0f);
+            addQuad(dpadX - crossR, dpadY - crossR, dpadX + crossR, dpadY + crossR,
+                    -1.0f, -1.0f, 1.0f, 1.0f, rgba(0.0f, 0.627f, 1.0f, hudOp * 0.90f), 16.0f, 1.0f);
+            addQuad(dpadX - crossR, dpadY - crossR, dpadX + crossR, dpadY + crossR,
+                    -1.0f, -1.0f, 1.0f, 1.0f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.80f), 16.0f, 0.0f);
 
             // 4 Directional Chevron Sectors (◀ ▶ ▲ ▼)
             auto drawDpadSector = [&](float cx, float cy, float rotAngle, bool pressed) {
                 if (pressed) {
-                    drawCircle(cx, cy, 20.0f * scale, rgba(0.22f, 0.74f, 0.97f, hudOp * 0.80f));
-                    drawRing(cx, cy, 20.0f * scale, 0.88f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.95f));
+                    drawCircle(cx, cy, 16.5f * scale, rgba(0.0f, 0.627f, 1.0f, hudOp * 0.92f));
+                    drawRing(cx, cy, 16.5f * scale, 0.85f, rgba(1.0f, 1.0f, 1.0f, hudOp * 0.98f));
                 }
-                Color chevCol = pressed ? rgba(1.0f, 1.0f, 1.0f, hudOp * 1.0f) : rgba(0.85f, 0.92f, 1.0f, hudOp * 0.75f);
-                float chevSize = pressed ? (chevronR * 1.15f) : chevronR;
+                Color chevCol = pressed ? rgba(1.0f, 1.0f, 1.0f, hudOp * 1.0f) : rgba(0.05f, 0.36f, 0.66f, hudOp * 0.92f);
+                float chevSize = pressed ? (chevronR * 1.12f) : chevronR;
                 drawChevron(cx, cy, chevSize, chevCol, rotAngle);
             };
 
-            // Left (rot = PI)
             drawDpadSector(dpadX - armDist, dpadY, 3.14159265f, mBtnDpadLeft);
-            // Right (rot = 0)
             drawDpadSector(dpadX + armDist, dpadY, 0.0f, mBtnDpadRight);
-            // Up (rot = -PI/2)
             drawDpadSector(dpadX, dpadY - armDist, -1.5707963f, mBtnDpadUp);
-            // Down (rot = PI/2)
             drawDpadSector(dpadX, dpadY + armDist, 1.5707963f, mBtnDpadDown);
 
-            // Center Concave Hub with Modern Camera Icon (📷)
-            float hubR = 18.0f * scale;
-            drawCircle(dpadX, dpadY, hubR, rgba(0.09f, 0.13f, 0.22f, hudOp * 0.80f));
-            drawRing(dpadX, dpadY, hubR, 0.88f, rgba(0.55f, 0.75f, 1.0f, hudOp * 0.55f));
-            drawCameraIcon(dpadX, dpadY, 11.0f * scale, rgba(0.85f, 0.93f, 1.0f, hudOp * 0.90f));
+            // Center Hub with Camera Icon
+            float hubR = 14.5f * scale;
+            drawCircle(dpadX, dpadY, hubR, rgba(0.04f, 0.18f, 0.34f, hudOp * 0.90f));
+            drawRing(dpadX, dpadY, hubR, 0.87f, rgba(0.35f, 0.80f, 1.0f, hudOp * 0.82f));
+            drawCameraIcon(dpadX, dpadY, 9.5f * scale, rgba(0.92f, 0.98f, 1.0f, hudOp * 0.95f));
         }
     }
 
@@ -3926,47 +4119,51 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     }
 
     // -------------------------------------------------------------
-    // Draw Edit Layout Overlay
+    // Draw Edit Layout Overlay (Authentic Super Mario Galaxy / Wii Style!)
+    // Matches handleInput() geometry exactly (including cutoutInset & uiScale).
     // -------------------------------------------------------------
     if (mEditLayoutMode) {
-        // Scrim
-        drawRoundRect(0, 0, w, h, 0.0f, rgba(0.0f, 0.0f, 0.0f, 0.45f));
+        float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
 
-        // M3 Top bar card
-        drawRoundRect(w * 0.5f - 240.0f, 30.0f, w * 0.5f + 240.0f, 95.0f, 20.0f, rgba(0.12f, 0.14f, 0.18f, 0.96f));
-        drawText("DRAG TO MOVE • CORNER TO RESIZE FPS", w * 0.5f, 55.0f, 0.40f, rgba(0.90f, 0.92f, 0.96f, 1.0f), 1);
-
-        // Save button (M3 Primary Pill)
-        float saveBtnX = w * 0.5f - 110.0f;
-        drawRoundRect(saveBtnX, 65.0f, saveBtnX + 100.0f, 90.0f, 12.0f, rgba(0.043f, 0.341f, 0.816f, 0.95f));
-        drawText("SAVE", saveBtnX + 50.0f, 83.0f, 0.42f, rgba(1.0f, 1.0f, 1.0f, 1.0f), 1);
-
-        // Reset button (M3 Outline Pill)
-        float rstBtnX = w * 0.5f + 10.0f;
-        drawRoundRect(rstBtnX, 65.0f, rstBtnX + 100.0f, 90.0f, 12.0f, rgba(0.35f, 0.18f, 0.20f, 0.95f));
-        drawText("RESET", rstBtnX + 50.0f, 83.0f, 0.42f, rgba(1.0f, 1.0f, 1.0f, 1.0f), 1);
+        // Soft translucent scrim behind UI guides (controls already drawn live above!)
+        drawRoundRect(0, 0, w, h, 0.0f, rgba(0.02f, 0.07f, 0.14f, 0.34f));
 
         if (mSettings.showControls) {
+            auto drawDragTag = [&](float cx, float cy, const char* label, bool active) {
+                float tw = measureUiText(label, 0.34f * uiScale) + 24.0f * uiScale;
+                float th = 26.0f * uiScale;
+                drawWiiCard9(cx - tw * 0.5f, cy - th * 0.5f, cx + tw * 0.5f, cy + th * 0.5f,
+                             active ? rgba(1.0f, 0.88f, 0.22f, 1.0f) : rgba(0.0f, 0.627f, 1.0f, 0.95f),
+                             rgba(0.97f, 0.99f, 1.0f, 0.96f), 1.0f);
+                drawText(label, cx, cy + 5.5f * uiScale, 0.34f * uiScale, rgba(0.18f, 0.24f, 0.32f, 1.0f), 1);
+            };
+
             // Stick cluster bounding outline
-            float defaultStickX = 175.0f * scale + mSettings.stickOffsetX;
+            float defaultStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
             float defaultStickY = h - 175.0f * scale + mSettings.stickOffsetY;
-            drawRing(defaultStickX, defaultStickY, 120.0f * scale, 0.96f, rgba(0.40f, 0.65f, 0.98f, 0.85f));
-            drawText("JOYSTICK", defaultStickX, defaultStickY - 130.0f * scale, 0.45f, rgba(0.40f, 0.65f, 0.98f, 0.95f), 1);
+            bool stickSel = (mDraggingCluster == 1);
+            drawRing(defaultStickX, defaultStickY, 114.0f * scale, 0.955f,
+                     stickSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
+            drawDragTag(defaultStickX, defaultStickY - 128.0f * scale, "Joystick", stickSel);
 
             // Button cluster bounding outline
-            float btnBaseX = w - 160.0f * scale + mSettings.buttonOffsetX;
+            float btnBaseX = w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX;
             float btnBaseY = h - 160.0f * scale + mSettings.buttonOffsetY;
-            drawRing(btnBaseX - 60.0f * scale, btnBaseY - 60.0f * scale, 160.0f * scale, 0.96f, rgba(0.40f, 0.65f, 0.98f, 0.85f));
-            drawText("BUTTONS", btnBaseX - 60.0f * scale, btnBaseY - 230.0f * scale, 0.45f, rgba(0.40f, 0.65f, 0.98f, 0.95f), 1);
+            bool btnSel = (mDraggingCluster == 2);
+            drawRing(btnBaseX - 52.0f * scale, btnBaseY - 52.0f * scale, 158.0f * scale, 0.965f,
+                     btnSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
+            drawDragTag(btnBaseX - 52.0f * scale, btnBaseY - 224.0f * scale, "Buttons", btnSel);
 
             // Camera D-Pad bounding outline
             if (mSettings.showDpad) {
-                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale) : (140.0f * scale);
+                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
                 float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
                 float curDpadX = baseDpadX + mSettings.dpadOffsetX;
                 float curDpadY = baseDpadY + mSettings.dpadOffsetY;
-                drawRing(curDpadX, curDpadY, 78.0f * scale, 0.96f, rgba(0.40f, 0.65f, 0.98f, 0.85f));
-                drawText("CAMERA D-PAD", curDpadX, curDpadY - 88.0f * scale, 0.42f, rgba(0.40f, 0.65f, 0.98f, 0.95f), 1);
+                bool dpadSel = (mDraggingCluster == 3);
+                drawRing(curDpadX, curDpadY, 74.0f * scale, 0.945f,
+                         dpadSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
+                drawDragTag(curDpadX, curDpadY - 90.0f * scale, "Camera D-Pad", dpadSel);
             }
         }
 
@@ -3977,7 +4174,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             (void)fpsBaseW;
 
             float pad = 4.0f * baseDpi;
-            Color boxCol = rgba(0.220f, 0.741f, 0.969f, 0.95f);
+            bool fpsSel = (mDraggingCluster == 4 || mDraggingCluster == 5);
+            Color boxCol = fpsSel ? rgba(1.0f, 0.88f, 0.22f, 0.98f) : rgba(0.220f, 0.741f, 0.969f, 0.95f);
             float x0 = fpsX - pad, y0 = fpsY - pad, x1 = fpsX + fpsW + pad, y1 = fpsY + fpsH + pad;
             float stroke = 2.0f * baseDpi;
             drawLine(x0, y0, x1, y0, stroke, boxCol);
@@ -3988,15 +4186,46 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             // Bottom-right circular resize handle
             float hx = fpsX + fpsW + 2.0f * baseDpi;
             float hy = fpsY + fpsH + 2.0f * baseDpi;
-            drawCircle(hx, hy, 11.0f * baseDpi, boxCol);
-            drawCircle(hx, hy, 5.0f * baseDpi, rgba(1.0f, 1.0f, 1.0f, 1.0f));
+            drawCircle(hx, hy, 11.5f * baseDpi, boxCol);
+            drawCircle(hx, hy, 5.2f * baseDpi, rgba(1.0f, 1.0f, 1.0f, 1.0f));
 
             char fpsTag[32];
             int pct = (int)lroundf(mSettings.fpsScale * 100.0f);
             snprintf(fpsTag, sizeof(fpsTag), "FPS (%d%%)", pct);
-            float labelY = (fpsY > 36.0f * baseDpi) ? (y0 - 8.0f * baseDpi) : (y1 + 20.0f * baseDpi);
+            float labelY = (fpsY > 36.0f * baseDpi) ? (y0 - 10.0f * baseDpi) : (y1 + 22.0f * baseDpi);
             drawText(fpsTag, fpsX + fpsW * 0.5f, labelY, 0.34f * baseDpi, boxCol, 1);
         }
+
+        // Authentic Wii-styled Top Bar Card (matches handleInput() exact hitbox rects!)
+        float barW = std::min(w - 32.0f * uiScale, 460.0f * uiScale);
+        float barH = 92.0f * uiScale;
+        float barX0 = (w - barW) * 0.5f;
+        float barY0 = 18.0f * uiScale;
+        float btnW = 136.0f * uiScale;
+        float btnH = 38.0f * uiScale;
+        float btnGap = 18.0f * uiScale;
+        float saveX0 = w * 0.5f - btnW - btnGap * 0.5f;
+        float rstX0 = w * 0.5f + btnGap * 0.5f;
+        float btnY0 = barY0 + barH - btnH - 12.0f * uiScale;
+
+        drawWiiCard9(barX0, barY0, barX0 + barW, barY0 + barH,
+                     rgba(0.0f, 0.627f, 1.0f, 0.96f), rgba(0.973f, 0.988f, 1.0f, 0.97f), 1.0f);
+        drawText("Drag controls to move • Corner resizes FPS", w * 0.5f, barY0 + 27.0f * uiScale,
+                 0.36f * uiScale, rgba(0.227f, 0.259f, 0.306f, 1.0f), 1);
+
+        // Glossy Save Pill (Wii sky-blue)
+        drawWiiBtn4(saveX0, btnY0, saveX0 + btnW, btnY0 + btnH, 2.2f * uiScale,
+                    rgba(0.0f, 0.627f, 1.0f, 1.0f), rgba(0.0f, 0.55f, 0.94f, 1.0f),
+                    1.0f, true, mEditSavePressed, true);
+        drawText("Save", saveX0 + btnW * 0.5f, btnY0 + btnH * 0.5f + 6.0f * uiScale,
+                 0.38f * uiScale, rgba(1.0f, 1.0f, 1.0f, 1.0f), 1);
+
+        // Glossy Reset Pill (classic white Wii pill)
+        drawWiiBtn4(rstX0, btnY0, rstX0 + btnW, btnY0 + btnH, 2.2f * uiScale,
+                    rgba(0.0f, 0.627f, 1.0f, 0.95f), rgba(1.0f, 1.0f, 1.0f, 1.0f),
+                    1.0f, true, mEditResetPressed, false);
+        drawText("Reset", rstX0 + btnW * 0.5f, btnY0 + btnH * 0.5f + 6.0f * uiScale,
+                 0.38f * uiScale, rgba(0.28f, 0.32f, 0.38f, 1.0f), 1);
     }
 
     // -------------------------------------------------------------
