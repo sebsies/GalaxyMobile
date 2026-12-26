@@ -14,9 +14,10 @@ $build = "build-mobile"
 $out = "out-mobile"
 $keystore = "out\debug.keystore"
 
-if (-not (Test-Path "$out\apk\lib\arm64-v8a")) {
-    New-Item -ItemType Directory -Force -Path "$out\apk\lib\arm64-v8a" | Out-Null
+if (Test-Path "$out\apk\lib\arm64-v8a") {
+    Remove-Item -Recurse -Force "$out\apk\lib\arm64-v8a"
 }
+New-Item -ItemType Directory -Force -Path "$out\apk\lib\arm64-v8a" | Out-Null
 
 # 1. Copy and strip wrap.sh (ensure LF endings)
 $wrapContent = [System.IO.File]::ReadAllText("platform\android\wrap.sh").Replace("`r`n", "`n")
@@ -100,24 +101,24 @@ function Build-ApkFlavor {
     $classFiles = Get-ChildItem -Recurse $objDir -Filter "*.class" | ForEach-Object { $_.FullName }
     & "$bt\d8.bat" --min-api 26 --output $dexDir $classFiles
 
-    # Add classes.dex and native libs to base.apk
+    # Add classes.dex (deflated) and native libs (STORED uncompressed for 16KB page alignment!)
     $pyCode = @"
 import zipfile, os
 z = zipfile.ZipFile('$out/base.apk'.replace('\\', '/'), 'a', zipfile.ZIP_DEFLATED)
 # Add classes.dex
-z.write('$dexDir/classes.dex'.replace('\\', '/'), 'classes.dex')
-# Add native libs
+z.write('$dexDir/classes.dex'.replace('\\', '/'), 'classes.dex', compress_type=zipfile.ZIP_DEFLATED)
+# Add native libs uncompressed so zipalign -P 16 4 aligns every .so to a 16KB boundary
 for root, _, files in os.walk('$out/apk/lib'.replace('\\', '/')):
-    for f in files:
+    for f in sorted(files):
         full_p = os.path.join(root, f)
         rel_p = os.path.relpath(full_p, '$out/apk'.replace('\\', '/')).replace('\\', '/')
-        z.write(full_p, rel_p)
+        z.write(full_p, rel_p, compress_type=zipfile.ZIP_STORED)
 z.close()
 "@
     & $python -c $pyCode
 
-    # 16KB page alignment
-    & "$bt\zipalign.exe" -f -p 16 "$out\base.apk" "$out\aligned.apk"
+    # 16KB page alignment for uncompressed native libraries
+    & "$bt\zipalign.exe" -f -P 16 4 "$out\base.apk" "$out\aligned.apk"
 
     # Sign APK
     cmd.exe /c "`"$bt\apksigner.bat`" sign --ks `"$keystore`" --ks-pass pass:android --key-pass pass:android --out `"$OutApk`" `"$out\aligned.apk`""

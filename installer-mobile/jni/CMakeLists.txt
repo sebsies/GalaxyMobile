@@ -20,6 +20,8 @@ add_library(installer SHARED
     yaz0.c
 )
 
+target_link_options(installer PRIVATE "-Wl,-z,max-page-size=16384")
+
 target_link_libraries(installer
     python310
     log

@@ -159,8 +159,8 @@ public class CookerEngine {
         if (!pythonHomeDir.exists()) pythonHomeDir.mkdirs();
         if (!scriptsDir.exists()) scriptsDir.mkdirs();
 
-        // Unpack pythonhome.zip if not already extracted (force re-extract for ARM64)
-        File stdlibMarker = new File(pythonHomeDir, ".extracted_arm64_v1");
+        // Unpack pythonhome.zip if not already extracted (force re-extract for 16KB Python 3.10.22 ARM64)
+        File stdlibMarker = new File(pythonHomeDir, ".extracted_arm64_v2");
         if (!stdlibMarker.exists()) {
             if (callback != null) callback.onLog("[Setup] Unpacking embedded Python standard library (ARM64)...");
             deleteRecursive(pythonHomeDir);
