@@ -1744,7 +1744,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                 glDisable(GL_BLEND);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 glDepthMask(GL_TRUE);
-                glClearColor(0.024f, 0.039f, 0.102f, 1.0f);  // Galaxy deep space
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);  // Minimal black loading screen
                 glClear(GL_COLOR_BUFFER_BIT);
                 mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
                 eglSwapBuffers(a.display, a.surface);
@@ -1888,6 +1888,10 @@ int port_is_flight_everywhere(void) {
 
 int port_is_hd_ui_enabled(void) {
     return mobile_ui::UIOverlay::get().settings().hdUiTextures ? 1 : 0;
+}
+
+int port_show_wii_strap_screen(void) {
+    return mobile_ui::UIOverlay::get().settings().showWiiStrapSplash ? 1 : 0;
 }
 
 static std::mutex sPowerupMutex;

@@ -20,6 +20,10 @@
 #include "Game/Util/SystemUtil.hpp"
 #include <JSystem/JKernel/JKRDvdRipper.hpp>
 
+#ifdef TARGET_PC
+extern "C" int port_show_wii_strap_screen(void);
+#endif
+
 const wchar_t* pIsbnNumber = L"0000000000000";
 const wchar_t* pRegistNumber = L"0000000000";
 const wchar_t* pOtherNumber = L"0000000";
@@ -55,7 +59,15 @@ void LogoScene::init() {
     if (MR::isEqualString(MR::getCurrentRegionPrefix(), "Cn")) {
         initNerve(GET_NERVE_ANON(LogoSceneCensorshipFadein));
     } else {
+#ifdef TARGET_PC
+        if (!port_show_wii_strap_screen()) {
+            initNerve(GET_NERVE_ANON(LogoSceneWaitReadDoneSystemArchive));
+        } else {
+            initNerve(GET_NERVE_ANON(LogoSceneStrapFadein));
+        }
+#else
         initNerve(GET_NERVE_ANON(LogoSceneStrapFadein));
+#endif
     }
 
     SceneFunction::createHioBasicNode(this);
@@ -80,10 +92,20 @@ void LogoScene::draw() const {
     MR::drawInit();
 
     GXColor fillColor;
+#ifdef TARGET_PC
+    bool isCensorshipBg = isNerve(GET_NERVE_ANON(LogoSceneCensorshipFadein)) || isNerve(GET_NERVE_ANON(LogoSceneCensorshipDisplay)) ||
+                          isNerve(GET_NERVE_ANON(LogoSceneCensorshipFadeout));
+    u8 bg = (!port_show_wii_strap_screen() && !isCensorshipBg) ? 0 : 255;
+    fillColor.r = bg;
+    fillColor.g = bg;
+    fillColor.b = bg;
+    fillColor.a = 255;
+#else
     fillColor.r = 255;
     fillColor.g = 255;
     fillColor.b = 255;
     fillColor.a = 255;
+#endif
 
     MR::fillScreen(fillColor);
     MR::clearZBuffer();
@@ -147,6 +169,12 @@ void LogoScene::exeCensorshipFadeout() {
     mIsbnManager->calc(true);
 
     if (tryFadeoutLayout()) {
+#ifdef TARGET_PC
+        if (!port_show_wii_strap_screen()) {
+            setNerve(GET_NERVE_ANON(LogoSceneWaitReadDoneSystemArchive));
+            return;
+        }
+#endif
         setNerve(GET_NERVE_ANON(LogoSceneStrapFadein));
     }
 }

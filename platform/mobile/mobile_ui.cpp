@@ -146,6 +146,7 @@ enum UiHitKind {
     HIT_TOGGLE_CAMERA_CUTOUT,
     HIT_SEG_RESOLUTION,
     HIT_TOGGLE_HD_UI,
+    HIT_TOGGLE_WII_STRAP,
     HIT_TOGGLE_FPS_COUNTER,
     HIT_STEP_FPS_SCALE,
     HIT_FPS_EDIT,
@@ -816,6 +817,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "mod_infinite_powerup")) modInfinitePowerup = (val > 0.5f);
             else if (!strcmp(key, "graphics_preset")) graphicsPreset = std::max(0, std::min(4, (int)(val + 0.5f)));
             else if (!strcmp(key, "hd_ui_textures")) hdUiTextures = (val > 0.5f);
+            else if (!strcmp(key, "show_wii_strap_splash")) showWiiStrapSplash = (val > 0.5f);
             else if (!strcmp(key, "mod_advanced_haptics")) modAdvancedHaptics = (val > 0.5f);
             else if (!strcmp(key, "vib_device_id")) vibDeviceId = (int)lroundf(val);
             else if (!strcmp(key, "mod_flight_everywhere")) modFlightEverywhere = (val > 0.5f);
@@ -880,6 +882,7 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "mod_infinite_powerup=%d\n", modInfinitePowerup ? 1 : 0);
     fprintf(f, "graphics_preset=%d\n", graphicsPreset);
     fprintf(f, "hd_ui_textures=%d\n", hdUiTextures ? 1 : 0);
+    fprintf(f, "show_wii_strap_splash=%d\n", showWiiStrapSplash ? 1 : 0);
     fprintf(f, "mod_advanced_haptics=%d\n", modAdvancedHaptics ? 1 : 0);
     fprintf(f, "vib_device_id=%d\n", vibDeviceId);
     fprintf(f, "vib_device_name=%s\n", vibDeviceName);
@@ -902,6 +905,7 @@ UIOverlay::UIOverlay() {
     mSwAnimShowDpad = 1.0f;
     mSwAnimCameraCutout = 1.0f;
     mSwAnimHdUi = 1.0f;
+    mSwAnimWiiStrap = 0.0f;
     mSwAnimSkipCutscenes = 0.0f;
     mSwAnimInfiniteHp = 0.0f;
     mSwAnimInfinitePowerup = 0.0f;
@@ -934,6 +938,7 @@ void UIOverlay::setSavePath(const std::string& path) {
         port_set_player_character(mSettings.playerCharacter);
     }
     mSwAnimHdUi = mSettings.hdUiTextures ? 1.0f : 0.0f;
+    mSwAnimWiiStrap = mSettings.showWiiStrapSplash ? 1.0f : 0.0f;
     mSwAnimSkipCutscenes = mSettings.modSkipCutscenes ? 1.0f : 0.0f;
     mSwAnimInfiniteHp = mSettings.modInfiniteHealth ? 1.0f : 0.0f;
     mSwAnimInfinitePowerup = mSettings.modInfinitePowerup ? 1.0f : 0.0f;
@@ -985,6 +990,7 @@ bool UIOverlay::needsRedraw() {
         switchActive(mSwAnimShowDpad, mSettings.showDpad) ||
         switchActive(mSwAnimCameraCutout, mSettings.showCameraCutout) ||
         switchActive(mSwAnimHdUi, mSettings.hdUiTextures) ||
+        switchActive(mSwAnimWiiStrap, mSettings.showWiiStrapSplash) ||
         switchActive(mSwAnimSkipCutscenes, mSettings.modSkipCutscenes) ||
         switchActive(mSwAnimInfiniteHp, mSettings.modInfiniteHealth) ||
         switchActive(mSwAnimInfinitePowerup, mSettings.modInfinitePowerup) ||
@@ -2169,6 +2175,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
                 break;
+            case HIT_TOGGLE_WII_STRAP:
+                mSettings.showWiiStrapSplash = !mSettings.showWiiStrapSplash;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
             case HIT_TOGGLE_FPS_COUNTER:
                 mSettings.showFpsCounter = !mSettings.showFpsCounter;
                 port_play_ui_se(PORT_UI_SE_TICK);
@@ -3063,6 +3075,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimShowDpad, mSettings.showDpad);
     updateSwAnim(mSwAnimCameraCutout, mSettings.showCameraCutout);
     updateSwAnim(mSwAnimHdUi, mSettings.hdUiTextures);
+    updateSwAnim(mSwAnimWiiStrap, mSettings.showWiiStrapSplash);
     updateSwAnim(mSwAnimSkipCutscenes, mSettings.modSkipCutscenes);
     updateSwAnim(mSwAnimInfiniteHp, mSettings.modInfiniteHealth);
     updateSwAnim(mSwAnimInfinitePowerup, mSettings.modInfinitePowerup);
@@ -4326,146 +4339,104 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     if (mLoadingFade > 0.01f) {
         float la = std::max(0.0f, std::min(1.0f, mLoadingFade));
         float t = mLoadingTime;
-        float cx = w * 0.5f;
-        float cy = h * 0.41f;
 
-        // 1. Deep cosmic sky gradient
-        addGradRect(0.0f, 0.0f, w, h,
-                    rgba(0.020f, 0.036f, 0.098f, la),
-                    rgba(0.048f, 0.096f, 0.215f, la));
+        // 1. Minimal pure black backdrop
+        addGradRect(0.0f, 0.0f, w, h, rgba(0.0f, 0.0f, 0.0f, la), rgba(0.0f, 0.0f, 0.0f, la));
 
-        // 2. Soft ambient nebula glow clouds (gentle slow breathe)
-        float nebPulse = 0.88f + 0.12f * sinf(t * 0.9f);
-        drawCircle(cx - 210.0f * uiScale + sinf(t * 0.35f) * 18.0f * uiScale, cy - 30.0f * uiScale,
-                   240.0f * uiScale, rgba(0.00f, 0.52f, 0.96f, 0.065f * nebPulse * la));
-        drawCircle(cx + 220.0f * uiScale + cosf(t * 0.30f) * 18.0f * uiScale, cy + 55.0f * uiScale,
-                   230.0f * uiScale, rgba(0.38f, 0.28f, 0.92f, 0.060f * nebPulse * la));
-        drawCircle(cx, cy, 130.0f * uiScale, rgba(0.06f, 0.62f, 1.00f, 0.085f * nebPulse * la));
+        // 2. Iconic faceted GalaxyMobile logo star rotating smoothly in the bottom-right corner
+        float starR = 40.0f * uiScale;
+        float cx = w - 68.0f * uiScale;
+        float cy = h - 68.0f * uiScale;
+        float rot = t * 1.45f; // gentle continuous clockwise rotation
+        float ca = cosf(rot), sa = sinf(rot);
 
-        // 3. Deterministic twinkling starfield with gentle horizontal drift
-        for (int i = 0; i < 34; i++) {
-            float h1 = fmodf(sinf((float)(i + 1) * 12.9898f) * 43758.5453f, 1.0f);
-            float h2 = fmodf(sinf((float)(i + 1) * 78.2330f) * 24634.6345f, 1.0f);
-            float h3 = fmodf(sinf((float)(i + 1) * 39.4250f) * 19283.4712f, 1.0f);
-            if (h1 < 0.0f) h1 += 1.0f;
-            if (h2 < 0.0f) h2 += 1.0f;
-            if (h3 < 0.0f) h3 += 1.0f;
-
-            float speed = 4.0f + h3 * 10.0f;
-            float sx = fmodf(h1 * w + t * speed, w);
-            if (sx < 0.0f) sx += w;
-            float sy = h2 * h;
-            float twinkle = 0.25f + 0.75f * (0.5f + 0.5f * sinf(t * (1.5f + h3 * 2.8f) + h1 * 18.0f));
-            float sr = (1.4f + h3 * 2.2f) * uiScale;
-            Color scCol = (i % 5 == 0) ? rgba(0.75f, 0.92f, 1.0f, twinkle * 0.75f * la)
-                        : (i % 7 == 0) ? rgba(1.0f, 0.95f, 0.72f, twinkle * 0.72f * la)
-                                       : rgba(1.0f, 1.0f, 1.0f, twinkle * 0.65f * la);
-            if (i % 6 == 0) {
-                drawSparkle(sx, sy, sr * 2.5f, scCol, t * 0.35f + h2 * 3.14f);
-            } else {
-                drawCircle(sx, sy, sr, scCol);
-            }
-        }
-
-        // 4. Centerpiece: Orbiting Star Bits & Glowing Golden Power Star
-        float bobY = sinf(t * 2.1f) * 6.0f * uiScale;
-        float starCy = cy + bobY;
-        float rOrb1 = 68.0f * uiScale;
-        float rOrb2 = 96.0f * uiScale;
-
-        drawRing(cx, cy, rOrb1, 0.965f, rgba(0.24f, 0.78f, 1.00f, 0.34f * la));
-        drawRing(cx, cy, rOrb2, 0.975f, rgba(0.55f, 0.85f, 1.00f, 0.20f * la));
-
-        // 5 colored Star Bits orbiting on the two rings
-        static const Color kBitCols[5] = {
-            { 1.00f, 0.88f, 0.22f, 1.0f }, // Gold
-            { 0.22f, 0.86f, 1.00f, 1.0f }, // Cyan
-            { 1.00f, 0.45f, 0.78f, 1.0f }, // Magenta
-            { 0.42f, 0.96f, 0.62f, 1.0f }, // Green
-            { 0.88f, 0.96f, 1.00f, 1.0f }, // Ice White
+        auto xform = [&](float lx, float ly, float& ox, float& oy) {
+            ox = cx + (lx * ca - ly * sa) * starR;
+            oy = cy + (lx * sa + ly * ca) * starR;
         };
-        for (int b = 0; b < 5; b++) {
-            bool outer = (b >= 3);
-            float rad = outer ? rOrb2 : rOrb1;
-            float dir = outer ? -1.0f : 1.0f;
-            float spd = outer ? 1.15f : 1.65f;
-            float baseAng = outer ? ((b - 3) * 3.14159265f) : (b * 2.0943951f);
-            float ang = baseAng + t * spd * dir;
-            float bx = cx + cosf(ang) * rad;
-            float by = cy + sinf(ang) * rad * 0.56f; // subtle tilted 3D orbit perspective!
-            float depthAlpha = 0.55f + 0.45f * sinf(ang);
-            Color bc = kBitCols[b];
-            // Soft trailing glow dot
-            float tAng = ang - 0.22f * dir;
-            float tx = cx + cosf(tAng) * rad;
-            float ty = cy + sinf(tAng) * rad * 0.56f;
-            drawCircle(tx, ty, 3.2f * uiScale, rgba(bc.r, bc.g, bc.b, 0.28f * depthAlpha * la));
-            // Outer halo + crisp Star Bit core
-            drawCircle(bx, by, 9.0f * uiScale, rgba(bc.r, bc.g, bc.b, 0.24f * depthAlpha * la));
-            drawCircle(bx, by, 5.2f * uiScale, rgba(bc.r, bc.g, bc.b, 0.96f * depthAlpha * la));
-            drawCircle(bx - 1.2f * uiScale, by - 1.2f * uiScale, 1.8f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.85f * depthAlpha * la));
+        auto pushSolidTri = [&](float x0, float y0, float x1, float y1, float x2, float y2, const Color& c) {
+            setBatch(mFontTex, 0.0f, 0.0f, 0.0f);
+            verts.push_back({x0, y0, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            verts.push_back({x1, y1, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            verts.push_back({x2, y2, 0.0f, 0.0f, c.r, c.g, c.b, c.a, 0.0f, 0.0f, 1.0f, 0.0f});
+            mBatches.back().vertCount += 3;
+        };
+
+        // Precompute 10 vertices of the plump 5-point GalaxyMobile logo star (outer=1.0, inner=0.56)
+        float outerPts[5][2], innerPts[5][2];
+        for (int i = 0; i < 5; i++) {
+            float ao = -1.57079632f + (float)i * 1.25663706f; // start at top (-90°)
+            float ai = ao + 0.62831853f;                       // valley (+36°)
+            outerPts[i][0] = cosf(ao);
+            outerPts[i][1] = sinf(ao);
+            innerPts[i][0] = cosf(ai) * 0.56f;
+            innerPts[i][1] = sinf(ai) * 0.56f;
         }
 
-        // Golden Power Star aura + rotating gentle sheen + crisp emblem
-        float starPulse = 1.0f + 0.055f * sinf(t * 3.0f);
-        float starR = 34.0f * uiScale * starPulse;
-        drawCircle(cx, starCy, starR * 1.65f, rgba(1.00f, 0.86f, 0.22f, 0.14f * la));
-        drawCircle(cx, starCy, starR * 1.22f, rgba(1.00f, 0.92f, 0.44f, 0.22f * la));
-        drawStar(cx, starCy + 2.5f * uiScale, starR * 1.04f, rgba(0.0f, 0.04f, 0.12f, 0.40f * la), sinf(t * 1.2f) * 0.08f);
-        drawStar(cx, starCy, starR, rgba(1.00f, 0.85f, 0.16f, 0.98f * la), sinf(t * 1.2f) * 0.08f);
-        drawStar(cx, starCy - 1.5f * uiScale, starR * 0.62f, rgba(1.00f, 0.97f, 0.72f, 0.88f * la), sinf(t * 1.2f) * 0.08f);
+        // Soft warm ambient halo behind the rotating star
+        drawCircle(cx, cy, starR * 1.28f, rgba(1.00f, 0.82f, 0.24f, 0.08f * la));
 
-        // Two delicate Luma sparkles near the Power Star
-        float sp1 = 0.4f + 0.6f * (0.5f + 0.5f * sinf(t * 3.4f));
-        float sp2 = 0.4f + 0.6f * (0.5f + 0.5f * sinf(t * 2.7f + 2.1f));
-        drawSparkle(cx + 42.0f * uiScale, starCy - 28.0f * uiScale, 10.0f * uiScale * sp1, rgba(1.0f, 0.97f, 0.72f, 0.90f * la), t * 0.8f);
-        drawSparkle(cx - 40.0f * uiScale, starCy + 20.0f * uiScale, 7.5f * uiScale * sp2, rgba(0.60f, 0.92f, 1.0f, 0.85f * la), -t * 0.9f);
-
-        // 5. Crisp GalaxyMobile(+) title + animated status text
-        const char* appTitle = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
-        float titleY = cy + 126.0f * uiScale;
-        drawText(appTitle, cx, titleY + 2.5f * uiScale, 0.66f * uiScale, rgba(0.0f, 0.05f, 0.14f, 0.55f * la), 1);
-        drawText(appTitle, cx, titleY, 0.66f * uiScale, rgba(1.0f, 1.0f, 1.0f, 0.98f * la), 1);
-
-        int dots = ((int)(t * 2.4f)) % 4;
-        const char* dotStr = (dots == 0) ? "" : (dots == 1) ? "." : (dots == 2) ? ".." : "...";
-        char statusBuf[48];
-        if (!mCachedHasData && mLastStatusProbeNs != 0) {
-            snprintf(statusBuf, sizeof(statusBuf), "Preparing Galaxy%s", dotStr);
-        } else {
-            snprintf(statusBuf, sizeof(statusBuf), "Loading%s", dotStr);
-        }
-        float subY = titleY + 34.0f * uiScale;
-        drawText(statusBuf, cx, subY, 0.36f * uiScale, rgba(0.62f, 0.86f, 1.0f, 0.88f * la), 1);
-
-        // 6. Slim indeterminate Wii sky-blue comet shimmer progress bar
-        float barW = 224.0f * uiScale;
-        float barH = 7.5f * uiScale;
-        float barX0 = cx - barW * 0.5f;
-        float barY0 = subY + 22.0f * uiScale;
-        float barR = barH * 0.5f;
-        drawRoundRect(barX0 - 1.5f * uiScale, barY0 - 1.5f * uiScale,
-                      barX0 + barW + 1.5f * uiScale, barY0 + barH + 1.5f * uiScale,
-                      barR + 1.5f * uiScale, rgba(0.28f, 0.78f, 1.0f, 0.45f * la));
-        drawRoundRect(barX0, barY0, barX0 + barW, barY0 + barH,
-                      barR, rgba(0.04f, 0.12f, 0.24f, 0.88f * la));
-
-        float sweep = fmodf(t * 0.85f, 1.0f);
-        float pillW = barW * 0.36f;
-        float travel = barW + pillW;
-        float px0 = barX0 - pillW + sweep * travel;
-        float px1 = px0 + pillW;
-        float cx0 = std::max(barX0, px0);
-        float cx1 = std::min(barX0 + barW, px1);
-        if (cx1 > cx0 + 1.0f) {
-            drawRoundRect(cx0, barY0 + 0.8f * uiScale, cx1, barY0 + barH - 0.8f * uiScale,
-                          barR, rgba(0.00f, 0.70f, 1.00f, 0.92f * la));
-            drawRoundRect(cx0 + 2.0f * uiScale, barY0 + 1.2f * uiScale, cx1 - 2.0f * uiScale, barY0 + barH * 0.48f,
-                          barR * 0.5f, rgba(0.86f, 0.98f, 1.00f, 0.72f * la));
+        // Crisp bright gold-cream outer bevel rim (matches art/icon.png & icon_plus.png)
+        const float rimS = 1.055f;
+        Color rimCol = rgba(1.00f, 0.94f, 0.66f, 0.92f * la);
+        for (int i = 0; i < 5; i++) {
+            int prev = (i + 4) % 5;
+            float px0, py0, px1, py1, px2, py2;
+            xform(outerPts[i][0] * rimS, outerPts[i][1] * rimS, px0, py0);
+            xform(innerPts[i][0] * rimS, innerPts[i][1] * rimS, px1, py1);
+            xform(innerPts[prev][0] * rimS, innerPts[prev][1] * rimS, px2, py2);
+            pushSolidTri(cx, cy, px2, py2, px0, py0, rimCol);
+            pushSolidTri(cx, cy, px0, py0, px1, py1, rimCol);
         }
 
-        // 7. Subtle version tag at bottom
-        drawText("v0.8.0 beta", cx, h - 28.0f * uiScale, 0.30f * uiScale, rgba(0.74f, 0.88f, 1.0f, 0.52f * la), 1);
+        // 10 crisp faceted gold-to-amber triangles matching art/icon.png exactly
+        static const Color kFacetCols[10] = {
+            { 1.000f, 0.945f, 0.631f, 1.0f }, // 0: Top-left sunlit highlight
+            { 1.000f, 0.875f, 0.349f, 1.0f }, // 1: Top-right bright gold
+            { 0.961f, 0.788f, 0.145f, 1.0f }, // 2: Upper-right warm gold
+            { 0.914f, 0.635f, 0.067f, 1.0f }, // 3: Right mid amber
+            { 0.855f, 0.525f, 0.039f, 1.0f }, // 4: Lower-right deep amber
+            { 0.780f, 0.435f, 0.024f, 1.0f }, // 5: Bottom-right shadow amber
+            { 0.835f, 0.506f, 0.043f, 1.0f }, // 6: Bottom-left rich amber
+            { 0.898f, 0.592f, 0.067f, 1.0f }, // 7: Left lower honey
+            { 0.969f, 0.761f, 0.165f, 1.0f }, // 8: Left upper gold
+            { 1.000f, 0.894f, 0.424f, 1.0f }, // 9: Upper-left bright yellow
+        };
+        for (int i = 0; i < 5; i++) {
+            int next = (i + 1) % 5;
+            float ox, oy, ix, iy, nx, ny;
+            xform(outerPts[i][0], outerPts[i][1], ox, oy);
+            xform(innerPts[i][0], innerPts[i][1], ix, iy);
+            xform(outerPts[next][0], outerPts[next][1], nx, ny);
+
+            Color cA = kFacetCols[i * 2];     cA.a = la;
+            Color cB = kFacetCols[i * 2 + 1]; cB.a = la;
+            // Inner-left facet: center -> outer[i] -> inner[i]
+            pushSolidTri(cx, cy, ox, oy, ix, iy, cA);
+            // Inner-right facet: center -> inner[i] -> outer[next]
+            pushSolidTri(cx, cy, ix, iy, nx, ny, cB);
+        }
+
+        // Signature two vertical dark-navy oval eyes + white specular dots (rotated with star)
+        auto drawLocalEllipse = [&](float ecx, float ecy, float rx, float ry, const Color& col) {
+            float ccx, ccy;
+            xform(ecx, ecy, ccx, ccy);
+            const int segs = 14;
+            for (int s = 0; s < segs; s++) {
+                float a0 = (float)s * (6.2831853f / (float)segs);
+                float a1 = (float)(s + 1) * (6.2831853f / (float)segs);
+                float x0, y0, x1, y1;
+                xform(ecx + cosf(a0) * rx, ecy + sinf(a0) * ry, x0, y0);
+                xform(ecx + cosf(a1) * rx, ecy + sinf(a1) * ry, x1, y1);
+                pushSolidTri(ccx, ccy, x0, y0, x1, y1, col);
+            }
+        };
+        Color eyeCol = rgba(0.055f, 0.102f, 0.180f, la);
+        Color glintCol = rgba(1.0f, 1.0f, 1.0f, 0.96f * la);
+        drawLocalEllipse(-0.18f, -0.02f, 0.088f, 0.195f, eyeCol);
+        drawLocalEllipse( 0.18f, -0.02f, 0.088f, 0.195f, eyeCol);
+        drawLocalEllipse(-0.205f, -0.095f, 0.032f, 0.062f, glintCol);
+        drawLocalEllipse( 0.155f, -0.095f, 0.032f, 0.062f, glintCol);
     }
 
     // -------------------------------------------------------------
@@ -4986,7 +4957,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y3 + 1 * rowH, true, "Stick Layout", 216.0f * uiScale, kPadSwap, 2, mSettings.padSwapSticks ? 1 : 0, HIT_SEG_PAD_STICK_SWAP);
                 } else if (mSettingsTab == 1) {
                     // ---------- Display ----------
-                    float y = beginGroup("Screen & Quality", 4 * rowH);
+                    float y = beginGroup("Screen & Quality", 5 * rowH);
                     static const char* kAsp[3] = { "16:9", "4:3", "Full" };
                     drawRowSeg(y + 0 * rowH, false, "Aspect Ratio", 252.0f * uiScale, kAsp, 3, std::max(0, std::min(2, mSettings.aspectMode)), HIT_SEG_ASPECT_MODE);
                     drawRowToggle(y + 1 * rowH, true, "Camera Cutout", "Extend image into punch-hole area", mSwAnimCameraCutout, HIT_TOGGLE_CAMERA_CUTOUT);
@@ -4997,6 +4968,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     for (int k = 0; k < 5; k++) if (kResMap[k] == mSettings.graphicsPreset) dispIdx = k;
                     drawRowSeg(y + 2 * rowH, true, "Resolution", 320.0f * uiScale, kResLbl, 5, dispIdx, HIT_SEG_RESOLUTION, kResMap);
                     drawRowToggle(y + 3 * rowH, true, "HD UI & Textures", "Sharp upscaled HUD and icons", mSwAnimHdUi, HIT_TOGGLE_HD_UI);
+                    drawRowToggle(y + 4 * rowH, true, "Wii Remote Splash", "Show safety screen on startup", mSwAnimWiiStrap, HIT_TOGGLE_WII_STRAP);
 
                     int fpsRows = mSettings.showFpsCounter ? 4 : 2;
                     float y2 = beginGroup("Frame Rate", fpsRows * rowH);

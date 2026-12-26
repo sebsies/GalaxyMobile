@@ -112,6 +112,9 @@ struct Settings {
     // HD UI & HUD Upscaler (high-res crisp UI, icons & fonts, ON by default)
     bool hdUiTextures = true;
 
+    // Wii Remote safety / wrist-strap splash screen on startup (OFF by default)
+    bool showWiiStrapSplash = false;
+
     // Advanced Mods (all OFF by default, user preferences saved and restored across sessions)
     bool modSkipCutscenes = false;
     bool modInfiniteHealth = false;
@@ -219,6 +222,7 @@ private:
     float mActiveSliderX0 = 0.0f;
     float mActiveSliderX1 = 0.0f;
     float mSwAnimHdUi = 1.0f;
+    float mSwAnimWiiStrap = 0.0f;
     float mSwAnimSkipCutscenes = 0.0f;
     float mSwAnimInfiniteHp = 0.0f;
     float mSwAnimInfinitePowerup = 0.0f;
