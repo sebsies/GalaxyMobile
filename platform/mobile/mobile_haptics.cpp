@@ -62,10 +62,10 @@ static void vibrateTargetInternal(JNIEnv* env, int effectId, int durationMs, int
                               (jint)effectId,
                               (jint)durationMs,
                               (jint)amplitude);
-    if (jName) env->DeleteLocalRef(jName);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
     }
+    if (jName) env->DeleteLocalRef(jName);
 }
 
 static void cancelInternal(JNIEnv* env) {

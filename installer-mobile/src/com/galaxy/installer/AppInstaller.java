@@ -57,7 +57,7 @@ public class AppInstaller {
             }
             Vibrator v = dev.getVibrator();
             return v != null && v.hasVibrator();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return false;
         }
     }
@@ -74,7 +74,7 @@ public class AppInstaller {
             }
             Vibrator v = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
             return (v != null && v.hasVibrator()) ? v : null;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -139,7 +139,7 @@ public class AppInstaller {
                     sb.append(id).append('\t').append(name);
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "listVibrationDevices failed", e);
         }
         return sb.toString();
@@ -151,7 +151,8 @@ public class AppInstaller {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 VibratorManager vm = dev.getVibratorManager();
-                if (vm != null && vm.getVibratorIds().length > 0) {
+                int[] ids = (vm != null) ? vm.getVibratorIds() : null;
+                if (ids != null && ids.length > 0) {
                     VibrationEffect effect = VibrationEffect.createOneShot(durationMs, amp);
                     vm.vibrate(CombinedVibration.createParallel(effect));
                     return;
@@ -165,7 +166,7 @@ public class AppInstaller {
                     v.vibrate(durationMs);
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "vibrateInputDevice failed for " + dev.getName(), e);
         }
     }
@@ -179,7 +180,7 @@ public class AppInstaller {
             }
             Vibrator v = dev.getVibrator();
             if (v != null) v.cancel();
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static void vibrateTarget(Activity activity, int targetId, String targetName,
@@ -226,7 +227,7 @@ public class AppInstaller {
             } else {
                 pv.vibrate(durationMs);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "vibrateTarget failed", e);
         }
     }
@@ -250,20 +251,11 @@ public class AppInstaller {
             Vibrator pv = getPhoneVibrator(activity);
             if (pv != null) pv.cancel();
             sLastVibDeviceId = -1;
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static int getContentLeftOffset(Activity activity) {
-        if (activity != null) {
-            try {
-                android.view.Window w = activity.getWindow();
-                if (w != null) {
-                    View target = w.findViewById(android.R.id.content);
-                    if (target == null) target = w.getDecorView();
-                    updateWindowMetrics(target);
-                }
-            } catch (Exception ignored) {}
-        }
+        // Return cached UI-thread metrics only; never touch View hierarchy from native thread.
         return sWindowLeftPx;
     }
 
