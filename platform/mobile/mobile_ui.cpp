@@ -25,6 +25,8 @@ extern "C" int port_has_controller(void);
 extern "C" int port_get_window_left_px(void);
 extern "C" int port_get_window_width_px(void);
 extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingForTap, float* outNormX, float* outNormY);
+extern "C" void port_skip_set_touch_held(int held);
+extern "C" int port_skip_get_context(void);
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MobileUI", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MobileUI", __VA_ARGS__)
@@ -1038,6 +1040,15 @@ bool UIOverlay::needsRedraw() {
         switchActive(mSwAnimFpsBattPct, mSettings.fpsShowBattPct)) {
         return true;
     }
+    {
+        float sp = 0.0f;
+        int sf = 0;
+        unsigned sc = 0;
+        port_skip_indicator(&sp, &sf, &sc);
+        if (sp > 0.005f || sf != 0 || mSkipUiAlpha > 0.01f || (mSkipCompleteUntilNs != 0 && monotonicNowNs() < mSkipCompleteUntilNs)) {
+            return true;
+        }
+    }
     bool d = mDirty;
     mDirty = false;
     return d;
@@ -1844,6 +1855,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     }
 
     // Settings buttons belong strictly on Title Screen & Pause Menu (NEVER floating during active gameplay!)
+    if (mSettingsOpen || mDrawerAnim >= 0.15f) {
+        if (mSkipTouchHeld) {
+            mSkipTouchHeld = false;
+            port_skip_set_touch_held(0);
+        }
+    }
     if (!mSettingsOpen && mDrawerAnim < 0.15f) {
         PortGameHudInfo hud{};
         port_game_get_hud_info(&hud);
@@ -1886,12 +1903,38 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             mDirty = true;
         };
 
-        // 0. Starting Storybook (PrologueDemo): hide controls & tap anywhere to turn the page!
+        // Track whether any finger is held down anywhere on screen for 3-second hold-to-skip cutscenes
+        {
+            int pCount = AMotionEvent_getPointerCount(event);
+            bool anyDown = (action == AMOTION_EVENT_ACTION_DOWN ||
+                            action == AMOTION_EVENT_ACTION_POINTER_DOWN ||
+                            action == AMOTION_EVENT_ACTION_MOVE)
+                               ? (pCount > 0)
+                               : (action == AMOTION_EVENT_ACTION_POINTER_UP && pCount > 1);
+            if (hud.onTitleScreen || hud.pauseMenuSelecting) {
+                anyDown = false;
+            }
+            mSkipTouchHeld = anyDown;
+            port_skip_set_touch_held(anyDown ? 1 : 0);
+        }
+
+        // 0. Starting Storybook (PrologueDemo): quick tap turns page, 3s hold skips entire cutscene!
         if (sbActive != 0) {
             resetLiveTouchState();
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-                scheduleMenuPulse(0x0800u, 0, 140000000LL);
-                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mSbTapDownNs = now;
+            } else if (action == AMOTION_EVENT_ACTION_UP) {
+                float sp = 0.0f;
+                int sf = 0;
+                unsigned sc = 0;
+                port_skip_indicator(&sp, &sf, &sc);
+                if (!sf && mSbTapDownNs > 0 && (now - mSbTapDownNs) < 500000000LL) {
+                    scheduleMenuPulse(0x0800u, 0, 140000000LL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                mSbTapDownNs = 0;
+            } else if (action == AMOTION_EVENT_ACTION_CANCEL) {
+                mSbTapDownNs = 0;
             }
             return true;
         }
@@ -4535,6 +4578,108 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     // Note: Pause Menu's Settings (+ Warp in Plus) button is now a REAL PauseMenu.arc LayoutActor
     // inside decomp/src/Game/Screen/PauseMenu.cpp (exact glow/reflection, animations, SFX, cursor on top!),
     // and PictureBook already renders Nintendo's real BackButton.arc via PictureBookCloseButton.cpp.
+
+    // 3. Universal 3-second hold-to-skip cutscene indicator (3 small progressive glowing dots)
+    if (mDrawerAnim < 0.95f) {
+        float skipProg = 0.0f;
+        int skipFwd = 0;
+        unsigned skipCount = 0;
+        port_skip_indicator(&skipProg, &skipFwd, &skipCount);
+        if (!mSkipCountInit) {
+            mSkipSeenCount = skipCount;
+            mSkipCountInit = true;
+        } else if (skipCount != mSkipSeenCount) {
+            mSkipSeenCount = skipCount;
+            mSkipCompleteUntilNs = now + 450000000LL;
+            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+            mDirty = true;
+        }
+
+        bool completeFlash = (mSkipCompleteUntilNs != 0 && now < mSkipCompleteUntilNs);
+        if (mSkipCompleteUntilNs != 0 && now >= mSkipCompleteUntilNs) {
+            mSkipCompleteUntilNs = 0;
+        }
+        bool activeSkip = (skipProg > 0.005f) || (skipFwd != 0) || completeFlash;
+        float tgtSkipAlpha = activeSkip ? 1.0f : 0.0f;
+        mSkipUiAlpha += (tgtSkipAlpha - mSkipUiAlpha) * (1.0f - expf((tgtSkipAlpha > mSkipUiAlpha ? -18.0f : -12.0f) * dt));
+        if (fabsf(mSkipUiAlpha - tgtSkipAlpha) < 0.01f) mSkipUiAlpha = tgtSkipAlpha;
+        else mDirty = true;
+
+        int litCount = 0;
+        if (skipFwd != 0 || completeFlash || skipProg >= 0.999f) {
+            litCount = 3;
+        } else if (skipProg >= (2.0f / 3.0f)) {
+            litCount = 2;
+        } else if (skipProg >= (1.0f / 3.0f)) {
+            litCount = 1;
+        }
+        if (skipProg > 0.005f && litCount > mSkipLastLit && litCount < 3) {
+            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+        }
+        mSkipLastLit = activeSkip ? litCount : 0;
+
+        if (mSkipUiAlpha > 0.02f) {
+            mDirty = true;
+            bool allLit = (litCount >= 3);
+            const char* skipLabel = (skipFwd != 0 || completeFlash) ? "SKIPPING" : "SKIP";
+            float lblTs = 0.25f * uiScale;
+            float lblW = measureUiText(skipLabel, lblTs);
+            float dotR = 4.6f * uiScale;
+            float dotStep = 14.5f * uiScale;
+            float dotsW = dotStep * 2.0f + dotR * 2.0f;
+            float padL = 13.0f * uiScale;
+            float padR = 12.0f * uiScale;
+            float gap = 9.0f * uiScale;
+            float pillW = padL + lblW + gap + dotsW + padR;
+            float pillH = 28.0f * uiScale;
+            float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
+            float px1 = w - 24.0f * uiScale - cutoutInset;
+            float px0 = px1 - pillW;
+            float py0 = 26.0f * uiScale;
+            float midY = py0 + pillH * 0.5f;
+
+            Color rimCol = allLit ? rgba(1.0f, 0.86f, 0.28f, 0.96f) : rgba(0.32f, 0.72f, 0.96f, 0.88f);
+            Color fillCol = rgba(0.03f, 0.14f, 0.24f, 0.86f);
+            if (!drawSmgCapsule(px0, py0, px1, py0 + pillH, smg_ui::TEX_BTN_C, rimCol, fillCol, mSkipUiAlpha, true)) {
+                drawRoundRect(px0, py0, px1, py0 + pillH, pillH * 0.5f, rgba(rimCol.r, rimCol.g, rimCol.b, 0.75f * mSkipUiAlpha));
+                float in = 1.2f * uiScale;
+                drawRoundRect(px0 + in, py0 + in, px1 - in, py0 + pillH - in, pillH * 0.5f - in, rgba(0.03f, 0.14f, 0.24f, 0.86f * mSkipUiAlpha));
+            }
+
+            drawText(skipLabel, px0 + padL, py0 + 18.8f * uiScale, lblTs,
+                     allLit ? rgba(1.0f, 0.96f, 0.72f, mSkipUiAlpha) : rgba(0.88f, 0.95f, 1.0f, mSkipUiAlpha), 0);
+
+            float firstDotX = px0 + padL + lblW + gap + dotR;
+            for (int di = 0; di < 3; di++) {
+                float dx = firstDotX + di * dotStep;
+                bool isLit = (di < litCount);
+                // Smooth fill fraction within the currently-active second (0..1)
+                float secFrac = 0.0f;
+                if (!allLit && skipProg > 0.0f) {
+                    secFrac = std::max(0.0f, std::min(1.0f, skipProg * 3.0f - (float)di));
+                }
+
+                // Unlit socket + crisp ring
+                drawCircle(dx, midY, dotR, rgba(0.02f, 0.09f, 0.18f, 0.85f * mSkipUiAlpha));
+                drawRing(dx, midY, dotR, 0.76f,
+                         isLit ? (allLit ? rgba(1.0f, 0.86f, 0.26f, mSkipUiAlpha) : rgba(0.36f, 0.88f, 1.0f, mSkipUiAlpha))
+                               : rgba(0.45f, 0.70f, 0.90f, 0.48f * mSkipUiAlpha));
+
+                if (isLit) {
+                    // Glowing lit orb (bright cyan, turning golden when all 3 complete)
+                    Color halo = allLit ? rgba(1.0f, 0.82f, 0.22f, 0.55f * mSkipUiAlpha)
+                                        : rgba(0.28f, 0.84f, 1.0f, 0.50f * mSkipUiAlpha);
+                    drawCircle(dx, midY, dotR * 1.38f, halo);
+                    drawCircle(dx, midY, dotR * 0.78f,
+                               allLit ? rgba(1.0f, 0.96f, 0.72f, mSkipUiAlpha) : rgba(0.88f, 0.98f, 1.0f, mSkipUiAlpha));
+                } else if (secFrac > 0.01f) {
+                    // Growing inner glow showing live progress toward lighting this indicator
+                    drawCircle(dx, midY, dotR * (0.25f + 0.52f * secFrac),
+                               rgba(0.32f, 0.82f, 1.0f, (0.25f + 0.55f * secFrac) * mSkipUiAlpha));
+                }
+            }
+        }
+    }
 
     // 2. Starting Storybook (PrologueDemo): procedural SDF finger-tap symbol + concentric tap ripples!
     float tgtSbTap = (mDrawerAnim < 0.95f && sbActive && sbWaitTap && !port_has_controller()) ? 1.0f : 0.0f;

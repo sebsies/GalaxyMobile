@@ -37,6 +37,7 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "PetariVR", __VA_ARGS__)
 
 extern "C" void port_mem_set_reserved_window(uintptr_t base, size_t size);
+extern "C" void port_skip_set_touch_held(int held);
 extern "C" void port_boot(const char* dataRoot, const char* saveRoot);
 extern std::atomic<uint64_t> gPresentedFrames;
 
@@ -1347,6 +1348,7 @@ void onAppCmd(android_app* app, int32_t cmd) {
     case APP_CMD_TERM_WINDOW:
         LOGI("APP_CMD_TERM_WINDOW");
         setTiltSensorEnabled(*a, false);
+        port_skip_set_touch_held(0);
         mobile_haptics::updateRumble(0.0f);
         destroySurface(*a);
         syncPausedState(*a);
@@ -1475,7 +1477,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
     mobile_haptics::init(app->activity->vm, app->activity->clazz);
     mobile_perf::init(app->activity->vm, app->activity->clazz);
     port_net_init();
-    port_skip_set_hold_seconds(isPlus ? 1.0f : 0.0f);
+    port_skip_set_hold_seconds(3.0f);
     LOGI("GalaxyMobile edition detected: %s (internalDataPath: %s, externalPath: %s)", isPlus ? "GalaxyMobile+" : "GalaxyMobile (Standard)", internalPath.c_str(), externalPath.c_str());
 
     std::string ext = app->activity->externalDataPath ? app->activity->externalDataPath : (isPlus ? "/sdcard/Android/data/com.galaxy.mobile.plus/files" : "/sdcard/Android/data/com.galaxy.mobile/files");

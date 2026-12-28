@@ -353,6 +353,15 @@ private:
     // Animated Boot / Loading Screen state
     bool mIsLoading = true;
     float mLoadingFade = 1.0f;
+
+    // Hold-to-skip cutscene indicator state (3s hold, 3 progressive indicators)
+    bool mSkipTouchHeld = false;
+    int64_t mSbTapDownNs = 0;
+    float mSkipUiAlpha = 0.0f;
+    int mSkipLastLit = 0;
+    unsigned mSkipSeenCount = 0;
+    bool mSkipCountInit = false;
+    int64_t mSkipCompleteUntilNs = 0;
     float mLoadingTime = 0.0f;
 
     // GL resources

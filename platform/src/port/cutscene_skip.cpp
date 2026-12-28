@@ -48,6 +48,9 @@ const unsigned kMaxForwardUpdates = 60 * 180;
 std::atomic<bool> sForward{false};
 std::atomic<bool> sInjectA{false};
 std::atomic<bool> sMaskA{false};       // A reads as released until let go
+std::atomic<bool> sTouchHeld{false};   // player holding anywhere on touch screen
+std::atomic<bool> sSkipFromTouch{false};
+std::atomic<int> sActiveKind{PORT_SKIP_NONE};
 std::atomic<float> sProgress{0.0f};
 std::atomic<int64_t> sContextAt{0};    // last port_skip_context call
 std::atomic<unsigned> sSkips{0};       // skips triggered so far
@@ -96,11 +99,28 @@ extern "C" {
 
 void port_skip_set_hold_seconds(float seconds) { sHoldSeconds = seconds; }
 
+void port_skip_set_touch_held(int held) {
+    sTouchHeld.store(held != 0);
+    if (!held) {
+        sSkipFromTouch.store(false);
+    }
+}
+
+int port_skip_get_context(void) {
+    if (contextStale(port_host_time_ns())) {
+        return PORT_SKIP_NONE;
+    }
+    return sActiveKind.load();
+}
+
 void port_skip_context(int kind) {
     int64_t now = port_host_time_ns();
-    bool held = port_input_real_a() != 0;
+    bool aHeld = port_input_real_a() != 0;
+    bool touchHeld = sTouchHeld.load();
+    bool held = aHeld || touchHeld;
     bool resumed = contextStale(now);  // first update of a scene, or after a stall
     sContextAt.store(now);
+    sActiveKind.store(kind);
 
     if (sForward.load()) {
         if (resumed) {
@@ -122,12 +142,13 @@ void port_skip_context(int kind) {
     // press is the player's own, such as the one confirming a galaxy in the
     // dome right after its lecture was skipped, and must not skip what it
     // starts.
-    if (!sForward.load() && (kind == PORT_SKIP_DEMO || kind == PORT_SKIP_TALK) && held && sMaskA.load() && sForwardEndAt &&
-        now - sForwardEndAt < 1000000000) {
+    if (!sForward.load() && (kind == PORT_SKIP_DEMO || kind == PORT_SKIP_TALK) && held &&
+        (sMaskA.load() || sSkipFromTouch.load()) && sForwardEndAt && now - sForwardEndAt < 1000000000) {
         port_log("skip: %s following, still skipping", kindName(kind));
         sKind = kind;
         sForwardEndAt = 0;
-        sMaskA.store(true);
+        if (aHeld) sMaskA.store(true);
+        if (touchHeld) sSkipFromTouch.store(true);
         startForward(now);
         sSkips.fetch_add(1);
         return;
@@ -164,7 +185,8 @@ void port_skip_context(int kind) {
     sHoldStart = 0;
     sNeedRelease = true;
     sProgress.store(0.0f);
-    sMaskA.store(true);
+    if (aHeld) sMaskA.store(true);
+    if (touchHeld) sSkipFromTouch.store(true);
     if (kind == PORT_SKIP_DEMO || kind == PORT_SKIP_TALK) {
         startForward(now);
     } else {
