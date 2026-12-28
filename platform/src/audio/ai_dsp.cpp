@@ -13,10 +13,8 @@
 #include <string.h>
 
 #include <atomic>
-#include <deque>
 #include <mutex>
 #include <thread>
-#include <vector>
 
 #include "port/heap_routing.h"
 #include "port/port.h"
@@ -35,21 +33,40 @@ DSPTaskInfo* __DSP_tmp_task;
 void __DSPHandler(__OSInterrupt interrupt, OSContext* context);
 }
 
+// Fixed static buffers so DSP mailbox operations NEVER allocate from the
+// game's JKRHeap when called on an emulated OSThread (e.g. JASAudioThread).
+// Using std::deque / std::vector here without PortHostAllocScope caused
+// scene heap resets during save loading to overwrite mailbox memory and let
+// 0xDCD10004/0xF355FF00 corrupt live game objects (and vice-versa).
+static constexpr size_t kMailCap = 1024;  // 512 mail pairs
 static std::mutex sMailMutex;
-static std::deque<u32> sMailFromDsp;
+static u32 sMailBuf[kMailCap];
+static size_t sMailHead = 0;
+static size_t sMailCount = 0;
 
-static std::vector<u32> sPacket;
+static constexpr size_t kMaxPacketWords = 64;
+static std::mutex sDspMutex;
+static std::mutex sFrameMutex;
+static u32 sPacketBuf[kMaxPacketWords];
+static size_t sPacketLen = 0;
+static u32 sPacketReceived = 0;
 static u32 sPacketExpected = 0;
 static bool sWaitingCount = true;
-static u32 sVaramBase = 0;
+static std::atomic<u32> sVaramBase{0};
 static u16 sMixerLevel = 0x4000;
 
-extern "C" u32 port_dsp_varam_base(void) { return sVaramBase; }
+extern "C" u32 port_dsp_varam_base(void) { return sVaramBase.load(std::memory_order_acquire); }
 
 static void queueMail(u32 a, u32 b) {
     std::lock_guard<std::mutex> lk(sMailMutex);
-    sMailFromDsp.push_back(a);
-    sMailFromDsp.push_back(b);
+    if (sMailCount + 2 > kMailCap) {
+        port_log("dsp: mail queue overflow (%zu), dropping oldest pair", sMailCount);
+        sMailHead = (sMailHead + 2) % kMailCap;
+        sMailCount -= 2;
+    }
+    sMailBuf[(sMailHead + sMailCount) % kMailCap] = a;
+    sMailBuf[(sMailHead + sMailCount + 1) % kMailCap] = b;
+    sMailCount += 2;
 }
 
 // Mixer setup (command 0x81); implemented in dsp_mixer.cpp.
@@ -82,40 +99,42 @@ static struct {
     s16* outR = nullptr;
 } sFrame;
 
-static void executePacket() {
-    const std::vector<u32>& p = sPacket;
-    u32 w0 = p.empty() ? 0 : p[0];
+static void executePacket(const u32* p, size_t len) {
+    u32 w0 = len > 0 ? p[0] : 0;
     u32 cmd = w0 >> 24;
-    switch (cmd) {
-    case 0x82:  // sync frame: `subFrames` sub-frames of 80 samples to render
-        sFrame.subFrames = (w0 >> 16) & 0xFF;
-        sFrame.done = 0;
-        sMixerLevel = (u16)(w0 & 0xFFFF);
-        sFrame.outL = (s16*)(uintptr_t)(p.size() > 1 ? p[1] : 0);
-        sFrame.outR = (s16*)(uintptr_t)(p.size() > 2 ? p[2] : 0);
-        break;
-    case 0x00:  // release halt: voices 0 .. 16 * (group + 1) - 1 are ready for the sub-frame
-        if (((w0 >> 16) & 0xFF) == 3 && sFrame.done < sFrame.subFrames) {
-            if (sFrame.outL && sFrame.outR) {
-                port_dsp_mix_frame(1, sFrame.outL + sFrame.done * 80, sFrame.outR + sFrame.done * 80, sMixerLevel);
+    {
+        std::lock_guard<std::mutex> lk(sFrameMutex);
+        switch (cmd) {
+        case 0x82:  // sync frame: `subFrames` sub-frames of 80 samples to render
+            sFrame.subFrames = (w0 >> 16) & 0xFF;
+            sFrame.done = 0;
+            sMixerLevel = (u16)(w0 & 0xFFFF);
+            sFrame.outL = (s16*)(uintptr_t)(len > 1 ? p[1] : 0);
+            sFrame.outR = (s16*)(uintptr_t)(len > 2 ? p[2] : 0);
+            break;
+        case 0x00:  // release halt: voices 0 .. 16 * (group + 1) - 1 are ready for the sub-frame
+            if (((w0 >> 16) & 0xFF) == 3 && sFrame.done < sFrame.subFrames) {
+                if (sFrame.outL && sFrame.outR) {
+                    port_dsp_mix_frame(1, sFrame.outL + sFrame.done * 80, sFrame.outR + sFrame.done * 80, sMixerLevel);
+                }
+                sFrame.done++;
+                queueMail(0xDCD10004, 0xF355FF00);
             }
-            sFrame.done++;
-            queueMail(0xDCD10004, 0xF355FF00);
+            break;
+        case 0x8E:  // set VARAM base (alt-ARAM start in MEM2)
+            sVaramBase.store(len > 1 ? p[1] : 0, std::memory_order_release);
+            queueMail(0xDCD10004, 0xF3550000 | (w0 >> 16));
+            break;
+        case 0x81:  // table setup (channel buffer, filters, FX buffer)
+            if (len >= 5) {
+                port_dsp_setup(w0 & 0xFFFF, p[1], p[2], p[3], p[4]);
+            }
+            queueMail(0xDCD10004, 0xF3550000 | (w0 >> 16));
+            break;
+        default:
+            // Other control words need no reply.
+            break;
         }
-        break;
-    case 0x8E:  // set VARAM base (alt-ARAM start in MEM2)
-        sVaramBase = p.size() > 1 ? p[1] : 0;
-        queueMail(0xDCD10004, 0xF3550000 | (w0 >> 16));
-        break;
-    case 0x81:  // table setup (channel buffer, filters, FX buffer)
-        if (p.size() >= 5) {
-            port_dsp_setup(w0 & 0xFFFF, p[1], p[2], p[3], p[4]);
-        }
-        queueMail(0xDCD10004, 0xF3550000 | (w0 >> 16));
-        break;
-    default:
-        // Other control words need no reply.
-        break;
     }
     port_irq_raise(PORT_IRQ_DSP);
 }
@@ -126,7 +145,7 @@ static void dspIrq() {
     for (int guard = 0; guard < 256; guard++) {
         {
             std::lock_guard<std::mutex> lk(sMailMutex);
-            if (sMailFromDsp.empty()) {
+            if (sMailCount == 0) {
                 break;
             }
         }
@@ -144,30 +163,46 @@ u32 DSPCheckMailToDSP(void) { return 0; }  // the HLE consumes mail instantly
 
 u32 DSPCheckMailFromDSP(void) {
     std::lock_guard<std::mutex> lk(sMailMutex);
-    return sMailFromDsp.empty() ? 0 : 0x80000000u;
+    return sMailCount == 0 ? 0 : 0x80000000u;
 }
 
 u32 DSPReadMailFromDSP(void) {
     std::lock_guard<std::mutex> lk(sMailMutex);
-    if (sMailFromDsp.empty()) {
+    if (sMailCount == 0) {
         return 0;
     }
-    u32 m = sMailFromDsp.front();
-    sMailFromDsp.pop_front();
+    u32 m = sMailBuf[sMailHead];
+    sMailHead = (sMailHead + 1) % kMailCap;
+    sMailCount--;
     return m;
 }
 
 void DSPSendMailToDSP(u32 mail) {
-    if (sWaitingCount) {
-        sPacket.clear();
-        sPacketExpected = mail == 0 ? 1 : mail;
-        sWaitingCount = false;
-        return;
+    u32 pkt[kMaxPacketWords];
+    size_t pktLen = 0;
+    bool ready = false;
+    {
+        std::lock_guard<std::mutex> lk(sDspMutex);
+        if (sWaitingCount) {
+            sPacketLen = 0;
+            sPacketReceived = 0;
+            sPacketExpected = mail == 0 ? 1 : mail;
+            sWaitingCount = false;
+            return;
+        }
+        if (sPacketLen < kMaxPacketWords) {
+            sPacketBuf[sPacketLen++] = mail;
+        }
+        sPacketReceived++;
+        if (sPacketReceived >= sPacketExpected) {
+            pktLen = sPacketLen;
+            memcpy(pkt, sPacketBuf, pktLen * sizeof(u32));
+            sWaitingCount = true;
+            ready = true;
+        }
     }
-    sPacket.push_back(mail);
-    if (sPacket.size() >= sPacketExpected) {
-        sWaitingCount = true;
-        executePacket();
+    if (ready) {
+        executePacket(pkt, pktLen);
     }
 }
 
