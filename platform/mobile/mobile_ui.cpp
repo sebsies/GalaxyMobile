@@ -1291,8 +1291,9 @@ void UIOverlay::openInstallerView(int mode) {
     mDirty = true;
 }
 
-void UIOverlay::setPointer(float x, float y) {
-    mPointerX = std::max(-1.0f, std::min(1.0f, x));
+void UIOverlay::setPointer(float x, float y, float maxX) {
+    float limitX = std::max(1.0f, maxX);
+    mPointerX = std::max(-limitX, std::min(limitX, x));
     mPointerY = std::max(-1.0f, std::min(1.0f, y));
 }
 
@@ -1862,9 +1863,18 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                  sbActive, hud.inMenuMode);
         }
 
+        float ptrMaxX = 1.0f;
+        if (mSettings.aspectMode == 2 && screenH > 0) {
+            float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+            float dispAspect = port_get_display_aspect();
+            if (dispAspect > hudAspect + 0.01f) {
+                ptrMaxX = dispAspect / hudAspect;
+            }
+        }
+
         auto mapToPointer = [&](float tx, float ty) {
             if (vpW > 0 && vpH > 0) {
-                mPointerX = std::max(-1.0f, std::min(1.0f, ((tx - vpX) / (float)vpW) * 2.0f - 1.0f));
+                mPointerX = std::max(-ptrMaxX, std::min(ptrMaxX, ((tx - vpX) / (float)vpW) * 2.0f - 1.0f));
                 mPointerY = std::max(-1.0f, std::min(1.0f, ((ty - vpY) / (float)vpH) * 2.0f - 1.0f));
             }
         };
@@ -3190,9 +3200,17 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             // Direct screen touch: exclusively moves the in-game Star Pointer!
             // No phantom buttons behind the HUD: button A is exclusively pressed via the on-screen [A] button!
             if (!hitButton && vpW > 0 && vpH > 0) {
+                float localMaxX = 1.0f;
+                if (mSettings.aspectMode == 2 && screenH > 0) {
+                    float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+                    float dispAspect = port_get_display_aspect();
+                    if (dispAspect > hudAspect + 0.01f) {
+                        localMaxX = dispAspect / hudAspect;
+                    }
+                }
                 mPointerX = ((px - vpX) / (float)vpW) * 2.0f - 1.0f;
                 mPointerY = ((py - vpY) / (float)vpH) * 2.0f - 1.0f;
-                mPointerX = std::max(-1.0f, std::min(1.0f, mPointerX));
+                mPointerX = std::max(-localMaxX, std::min(localMaxX, mPointerX));
                 mPointerY = std::max(-1.0f, std::min(1.0f, mPointerY));
             }
         }

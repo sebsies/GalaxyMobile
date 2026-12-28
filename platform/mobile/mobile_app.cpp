@@ -780,11 +780,18 @@ void updateRightStickPointer(MobileApp& a, int64_t nowNs) {
     constexpr float kBaseSpeedX = 3.40f;
     float speedX = kBaseSpeedX * sens;
     float speedY = kBaseSpeedX * hudAspect * sens;
-    a.touchPad.pointerX = std::max(-1.0f, std::min(1.0f, a.touchPad.pointerX + dirX * curved * speedX * dt));
+    float maxPtrX = 1.0f;
+    if (mobile_ui::get().settings().aspectMode == 2) {
+        float dispAspect = port_get_display_aspect();
+        if (dispAspect > hudAspect + 0.01f) {
+            maxPtrX = dispAspect / hudAspect;
+        }
+    }
+    a.touchPad.pointerX = std::max(-maxPtrX, std::min(maxPtrX, a.touchPad.pointerX + dirX * curved * speedX * dt));
     a.touchPad.pointerY = std::max(-1.0f, std::min(1.0f, a.touchPad.pointerY + dirY * curved * speedY * dt));
     a.touchPad.pointerValid = 1;
     a.touchPad.pointerDist = 2.0f;
-    mobile_ui::get().setPointer(a.touchPad.pointerX, a.touchPad.pointerY);
+    mobile_ui::get().setPointer(a.touchPad.pointerX, a.touchPad.pointerY, maxPtrX);
 }
 
 namespace {
@@ -1111,8 +1118,8 @@ int32_t onInput(android_app* app, AInputEvent* event) {
                                   ? ((float)a->efbTarget.width / (float)a->efbTarget.height)
                                   : ((a->screenHeight > 0) ? ((float)a->screenWidth / (float)a->screenHeight) : hudAspect);
             if (effAspect > hudAspect + 0.01f) {
-                ptrW = (int)lroundf((float)a->screenWidth * (hudAspect / effAspect));
-                ptrX = (a->screenWidth - ptrW) / 2;
+                ptrW = (int)lroundf((float)a->vpW * (hudAspect / effAspect));
+                ptrX = a->vpX + (a->vpW - ptrW) / 2;
             }
         }
         if (mobile_ui::get().handleInput(event, a->touchPad,

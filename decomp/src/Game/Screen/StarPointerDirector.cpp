@@ -174,8 +174,30 @@ void StarPointerPeekZ::drawSyncCallback(u16 token) {
 }
 
 namespace StarPointerFunction {
+#ifdef TARGET_PC
+    static f32 getPointerExtraHalfX(f32 width) {
+        if (!port_is_fullscreen_aspect()) {
+            return 0.0f;
+        }
+        const f32 hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+        const f32 dispAspect = port_get_display_aspect();
+        if (dispAspect > hudAspect + 0.01f) {
+            return width * ((dispAspect / hudAspect) - 1.0f) * 0.5f;
+        }
+        return 0.0f;
+    }
+#endif
+
     bool isOnScreenEdge(const TVec2f& rPos, f32 marginX, f32 marginY) {
-        if (rPos.x <= marginX) {
+        f32 width = MR::getScreenWidth();
+        f32 minX = 0.0f;
+        f32 maxX = width;
+#ifdef TARGET_PC
+        f32 extraX = getPointerExtraHalfX(width);
+        minX -= extraX;
+        maxX += extraX;
+#endif
+        if (rPos.x <= minX + marginX) {
             return true;
         }
 
@@ -183,7 +205,7 @@ namespace StarPointerFunction {
             return true;
         }
 
-        if (MR::getScreenWidth() - marginX <= rPos.x) {
+        if (maxX - marginX <= rPos.x) {
             return true;
         }
 
@@ -204,14 +226,21 @@ namespace StarPointerFunction {
         bool forced = false;
 
         f32 margin = 0.0f;
-        f32 width = MR::getScreenWidth() - margin;
+        f32 width = MR::getScreenWidth();
+        f32 minX = margin;
+        f32 maxX = width - margin;
+#ifdef TARGET_PC
+        f32 extraX = getPointerExtraHalfX(width);
+        minX -= extraX;
+        maxX += extraX;
+#endif
         f32 height = MR::getScreenHeight() - margin;
 
-        if (pPos->x < margin) {
-            pPos->x = margin;
+        if (pPos->x < minX) {
+            pPos->x = minX;
             forced = true;
-        } else if (width < pPos->x) {
-            pPos->x = width;
+        } else if (maxX < pPos->x) {
+            pPos->x = maxX;
             forced = true;
         }
 

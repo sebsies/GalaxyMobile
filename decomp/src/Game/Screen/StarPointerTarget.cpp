@@ -117,7 +117,17 @@ bool StarPointerTarget::calcScreenPositionFromView(TVec2f* pScreenPos, const TVe
 
     f32 width = MR::getScreenWidth();
     f32 height = MR::getScreenHeight();
-    pScreenPos->set< f32 >(width * 0.5f + pos.x * width * 0.5f, height * 0.5f + pos.y * height * 0.5f);
+    f32 scaleX = width * 0.5f;
+#ifdef TARGET_PC
+    if (port_is_fullscreen_aspect()) {
+        f32 hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+        f32 dispAspect = port_get_display_aspect();
+        if (dispAspect > hudAspect + 0.01f) {
+            scaleX *= (dispAspect / hudAspect);
+        }
+    }
+#endif
+    pScreenPos->set< f32 >(width * 0.5f + pos.x * scaleX, height * 0.5f + pos.y * height * 0.5f);
     return true;
 }
 

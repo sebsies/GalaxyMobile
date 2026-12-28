@@ -163,7 +163,7 @@ public:
     bool handleBindCaptureAxis(int32_t bindCode);
     void notifyGamepadInputLabel(const char* label);
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
-    void setPointer(float x, float y);
+    void setPointer(float x, float y, float maxX = 1.0f);
     void setFps(float fps);
     void invalidatePerf() { mDirty = true; }
     void setLoadingState(bool loading);
