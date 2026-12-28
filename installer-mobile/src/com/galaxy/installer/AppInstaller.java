@@ -263,6 +263,41 @@ public class AppInstaller {
         return sWindowWidthPx;
     }
 
+    public static int getBatteryTempTenths(Activity activity) {
+        if (activity == null) return Integer.MIN_VALUE;
+        try {
+            android.content.IntentFilter filter = new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);
+            android.content.Intent status = activity.registerReceiver(null, filter);
+            if (status != null) {
+                return status.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+            }
+        } catch (Throwable ignored) {}
+        return Integer.MIN_VALUE;
+    }
+
+    public static float getCpuTempFallback(Activity activity) {
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1000.0f;
+        try {
+            android.os.HardwarePropertiesManager hpm =
+                    (android.os.HardwarePropertiesManager) activity.getSystemService(Context.HARDWARE_PROPERTIES_SERVICE);
+            if (hpm != null) {
+                float[] temps = hpm.getDeviceTemperatures(
+                        android.os.HardwarePropertiesManager.DEVICE_TEMPERATURE_CPU,
+                        android.os.HardwarePropertiesManager.TEMPERATURE_CURRENT);
+                if (temps != null && temps.length > 0) {
+                    float best = -1000.0f;
+                    for (float t : temps) {
+                        if (!Float.isNaN(t) && t >= 5.0f && t <= 130.0f && t > best) {
+                            best = t;
+                        }
+                    }
+                    return best;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -1000.0f;
+    }
+
     public static boolean hasGamepadConnected(Activity activity) {
         try {
             int[] ids = InputDevice.getDeviceIds();

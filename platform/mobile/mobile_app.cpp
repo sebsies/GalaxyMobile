@@ -28,6 +28,7 @@
 #include "mobile_ui.h"
 #include "smg_ui_assets.h"
 #include "mobile_haptics.h"
+#include "mobile_perf.h"
 #include "port/input.h"
 #include "port/port.h"
 #include "port/net.h"
@@ -1465,6 +1466,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
 
     mobile_ui::get().setPlusEdition(isPlus);
     mobile_haptics::init(app->activity->vm, app->activity->clazz);
+    mobile_perf::init(app->activity->vm, app->activity->clazz);
     port_net_init();
     port_skip_set_hold_seconds(isPlus ? 1.0f : 0.0f);
     LOGI("GalaxyMobile edition detected: %s (internalDataPath: %s, externalPath: %s)", isPlus ? "GalaxyMobile+" : "GalaxyMobile (Standard)", internalPath.c_str(), externalPath.c_str());
@@ -1653,6 +1655,14 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
         }
         port_net_update();
         mobile_haptics::updateRumble(port_input_rumble(0));
+        {
+            const auto& ms = mobile_ui::get().settings();
+            if (ms.showFpsCounter && (ms.fpsShowCpuUsage || ms.fpsShowGpuUsage || ms.fpsShowCpuTemp || ms.fpsShowGpuTemp || ms.fpsShowBattTemp)) {
+                if (mobile_perf::poll(ms.fpsShowCpuUsage, ms.fpsShowGpuUsage, ms.fpsShowCpuTemp, ms.fpsShowGpuTemp, ms.fpsShowBattTemp)) {
+                    mobile_ui::get().invalidatePerf();
+                }
+            }
+        }
 
 
         // Presentation & Render Loop
@@ -1782,6 +1792,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
 
     LOGI("GalaxyMobile exiting cleanly");
     port_net_shutdown();
+    mobile_perf::shutdown();
     mobile_haptics::shutdown();
     destroySurface(a);
     fflush(nullptr);

@@ -101,6 +101,13 @@ struct Settings {
 
     Settings() { resetPadBindings(0); }
     bool showFpsCounter = false;
+    bool fpsShowFps = true;
+    bool fpsShowCpuUsage = false;
+    bool fpsShowGpuUsage = false;
+    bool fpsShowCpuTemp = false;
+    bool fpsShowGpuTemp = false;
+    bool fpsShowBattTemp = false;
+    bool fpsTempFahrenheit = false;
     float fpsOffsetX = 0.0f;
     float fpsOffsetY = 0.0f;
     float fpsScale = 1.0f;
@@ -157,6 +164,7 @@ public:
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
     void setPointer(float x, float y);
     void setFps(float fps);
+    void invalidatePerf() { mDirty = true; }
     void setLoadingState(bool loading);
     void tickMenuTouch(PortPadState& pad, int screenW, int screenH);
     bool isInDirectMenuMode() const;
@@ -229,6 +237,12 @@ private:
     float mSwAnimHaptics = 0.0f;
     float mSwAnimFlightEverywhere = 0.0f;
     float mSwAnimFpsCounter = 0.0f;
+    float mSwAnimFpsShowFps = 1.0f;
+    float mSwAnimFpsCpuUsage = 0.0f;
+    float mSwAnimFpsGpuUsage = 0.0f;
+    float mSwAnimFpsCpuTemp = 0.0f;
+    float mSwAnimFpsGpuTemp = 0.0f;
+    float mSwAnimFpsBattTemp = 0.0f;
     float mSwAnimSwapSticks = 0.0f;
     float mSwAnimInvertRightX = 0.0f;
     float mSwAnimInvertRightY = 0.0f;

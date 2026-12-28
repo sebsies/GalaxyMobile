@@ -19,6 +19,7 @@
 #include "smg_ui_assets.h"
 #include "port/port.h"
 #include "mobile_haptics.h"
+#include "mobile_perf.h"
 
 extern "C" int port_has_controller(void);
 extern "C" int port_get_window_left_px(void);
@@ -148,6 +149,13 @@ enum UiHitKind {
     HIT_TOGGLE_HD_UI,
     HIT_TOGGLE_WII_STRAP,
     HIT_TOGGLE_FPS_COUNTER,
+    HIT_TOGGLE_FPS_SHOW_FPS,
+    HIT_TOGGLE_FPS_CPU_USAGE,
+    HIT_TOGGLE_FPS_GPU_USAGE,
+    HIT_TOGGLE_FPS_CPU_TEMP,
+    HIT_TOGGLE_FPS_GPU_TEMP,
+    HIT_TOGGLE_FPS_BATT_TEMP,
+    HIT_SEG_FPS_TEMP_UNIT,
     HIT_STEP_FPS_SCALE,
     HIT_FPS_EDIT,
     HIT_FPS_RESET,
@@ -808,6 +816,13 @@ void Settings::load(const std::string& path) {
                 }
             }
             else if (!strcmp(key, "show_fps_counter")) showFpsCounter = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_fps")) fpsShowFps = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_cpu_usage")) fpsShowCpuUsage = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_gpu_usage")) fpsShowGpuUsage = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_cpu_temp")) fpsShowCpuTemp = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_gpu_temp")) fpsShowGpuTemp = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_batt_temp")) fpsShowBattTemp = (val > 0.5f);
+            else if (!strcmp(key, "fps_temp_fahrenheit")) fpsTempFahrenheit = (val > 0.5f);
             else if (!strcmp(key, "fps_offset_x")) fpsOffsetX = val;
             else if (!strcmp(key, "fps_offset_y")) fpsOffsetY = val;
             else if (!strcmp(key, "fps_scale")) fpsScale = std::max(0.60f, std::min(2.20f, val));
@@ -873,6 +888,13 @@ void Settings::save(const std::string& path) const {
         fprintf(f, "pad_bind_%s_1=%d\n", kPadActionIds[a], (int)padBindings[a][1]);
     }
     fprintf(f, "show_fps_counter=%d\n", showFpsCounter ? 1 : 0);
+    fprintf(f, "fps_show_fps=%d\n", fpsShowFps ? 1 : 0);
+    fprintf(f, "fps_show_cpu_usage=%d\n", fpsShowCpuUsage ? 1 : 0);
+    fprintf(f, "fps_show_gpu_usage=%d\n", fpsShowGpuUsage ? 1 : 0);
+    fprintf(f, "fps_show_cpu_temp=%d\n", fpsShowCpuTemp ? 1 : 0);
+    fprintf(f, "fps_show_gpu_temp=%d\n", fpsShowGpuTemp ? 1 : 0);
+    fprintf(f, "fps_show_batt_temp=%d\n", fpsShowBattTemp ? 1 : 0);
+    fprintf(f, "fps_temp_fahrenheit=%d\n", fpsTempFahrenheit ? 1 : 0);
     fprintf(f, "fps_offset_x=%.1f\n", fpsOffsetX);
     fprintf(f, "fps_offset_y=%.1f\n", fpsOffsetY);
     fprintf(f, "fps_scale=%.2f\n", fpsScale);
@@ -945,6 +967,12 @@ void UIOverlay::setSavePath(const std::string& path) {
     mSwAnimHaptics = mSettings.modAdvancedHaptics ? 1.0f : 0.0f;
     mSwAnimFlightEverywhere = mSettings.modFlightEverywhere ? 1.0f : 0.0f;
     mSwAnimFpsCounter = mSettings.showFpsCounter ? 1.0f : 0.0f;
+    mSwAnimFpsShowFps = mSettings.fpsShowFps ? 1.0f : 0.0f;
+    mSwAnimFpsCpuUsage = mSettings.fpsShowCpuUsage ? 1.0f : 0.0f;
+    mSwAnimFpsGpuUsage = mSettings.fpsShowGpuUsage ? 1.0f : 0.0f;
+    mSwAnimFpsCpuTemp = mSettings.fpsShowCpuTemp ? 1.0f : 0.0f;
+    mSwAnimFpsGpuTemp = mSettings.fpsShowGpuTemp ? 1.0f : 0.0f;
+    mSwAnimFpsBattTemp = mSettings.fpsShowBattTemp ? 1.0f : 0.0f;
 }
 
 bool UIOverlay::needsRedraw() {
@@ -996,7 +1024,13 @@ bool UIOverlay::needsRedraw() {
         switchActive(mSwAnimInfinitePowerup, mSettings.modInfinitePowerup) ||
         switchActive(mSwAnimHaptics, mSettings.modAdvancedHaptics) ||
         switchActive(mSwAnimFlightEverywhere, mSettings.modFlightEverywhere) ||
-        switchActive(mSwAnimFpsCounter, mSettings.showFpsCounter)) {
+        switchActive(mSwAnimFpsCounter, mSettings.showFpsCounter) ||
+        switchActive(mSwAnimFpsShowFps, mSettings.fpsShowFps) ||
+        switchActive(mSwAnimFpsCpuUsage, mSettings.fpsShowCpuUsage) ||
+        switchActive(mSwAnimFpsGpuUsage, mSettings.fpsShowGpuUsage) ||
+        switchActive(mSwAnimFpsCpuTemp, mSettings.fpsShowCpuTemp) ||
+        switchActive(mSwAnimFpsGpuTemp, mSettings.fpsShowGpuTemp) ||
+        switchActive(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp)) {
         return true;
     }
     bool d = mDirty;
@@ -1285,17 +1319,61 @@ void UIOverlay::computeFpsRect(int screenW, int screenH, float& outX, float& out
     float fpsScale = std::max(0.60f, std::min(2.20f, mSettings.fpsScale));
     float fs = uiScale * fpsScale;
 
-    const ui_font::Face& face = ui_font::kFaces[0];
-    float refW = 0.0f;
-    for (const char* p = "888 FPS"; *p; p++) {
-        char ch = *p;
-        if (ch >= 32 && ch < 127) {
-            refW += (face.glyphs[ch - 32].advance * 0.25f) * (0.34f * uiScale);
+    auto measureRef = [](const char* s, float ts) -> float {
+        const ui_font::Face& face = ui_font::kFaces[0];
+        float adv = 0.0f;
+        for (const char* p = s; *p; p++) {
+            char ch = *p;
+            if (ch >= 32 && ch < 127) adv += (face.glyphs[ch - 32].advance * 0.25f) * ts;
         }
+        return adv;
+    };
+
+    bool wantCpu = mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp;
+    bool wantGpu = mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp;
+    bool wantBatt = mSettings.fpsShowBattTemp;
+    bool wantFps = mSettings.fpsShowFps || (!wantCpu && !wantGpu && !wantBatt);
+
+    int rows = (wantFps ? 1 : 0) + (wantCpu ? 1 : 0) + (wantGpu ? 1 : 0) + (wantBatt ? 1 : 0);
+    bool compactSingleFps = (wantFps && !wantCpu && !wantGpu && !wantBatt);
+
+    if (compactSingleFps) {
+        float refW = measureRef("888 FPS", 0.34f * uiScale);
+        outBaseW = std::max(84.0f * uiScale, refW + 33.0f * uiScale);
+        outW = outBaseW * fpsScale;
+        outH = 28.0f * fs;
+    } else {
+        float labelTs = 0.28f * uiScale;
+        float valTs = 0.31f * uiScale;
+        float minW = 92.0f * uiScale;
+        if (wantFps) {
+            minW = std::max(minW, measureRef("888 FPS", 0.34f * uiScale) + 34.0f * uiScale);
+        }
+        if (mSettings.fpsShowCpuUsage && mSettings.fpsShowCpuTemp) {
+            float rw = measureRef("CPU", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "100%  199F" : "100%  99C", valTs) + 28.0f * uiScale;
+            minW = std::max(minW, rw);
+        } else if (mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp) {
+            float rw = measureRef("CPU", labelTs) + measureRef(mSettings.fpsShowCpuTemp ? (mSettings.fpsTempFahrenheit ? "199F" : "99C") : "100%", valTs) + 26.0f * uiScale;
+            minW = std::max(minW, rw);
+        }
+        if (mSettings.fpsShowGpuUsage && mSettings.fpsShowGpuTemp) {
+            float rw = measureRef("GPU", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "100%  199F" : "100%  99C", valTs) + 28.0f * uiScale;
+            minW = std::max(minW, rw);
+        } else if (mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp) {
+            float rw = measureRef("GPU", labelTs) + measureRef(mSettings.fpsShowGpuTemp ? (mSettings.fpsTempFahrenheit ? "199F" : "99C") : "100%", valTs) + 26.0f * uiScale;
+            minW = std::max(minW, rw);
+        }
+        if (wantBatt) {
+            float rw = measureRef("BAT", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "120.0F" : "50.0C", valTs) + 26.0f * uiScale;
+            minW = std::max(minW, rw);
+        }
+        outBaseW = minW;
+        outW = outBaseW * fpsScale;
+        float rowH = 20.0f * fs;
+        float topRowH = wantFps ? (24.0f * fs) : 0.0f;
+        int extraRows = rows - (wantFps ? 1 : 0);
+        outH = topRowH + extraRows * rowH + 10.0f * fs;
     }
-    outBaseW = std::max(84.0f * uiScale, refW + 33.0f * uiScale);
-    outW = outBaseW * fpsScale;
-    outH = 28.0f * fs;
 
     float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
     float baseX = 70.0f * uiScale + cutoutInset;
@@ -2183,6 +2261,48 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 break;
             case HIT_TOGGLE_FPS_COUNTER:
                 mSettings.showFpsCounter = !mSettings.showFpsCounter;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_SHOW_FPS:
+                mSettings.fpsShowFps = !mSettings.fpsShowFps;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_CPU_USAGE:
+                mSettings.fpsShowCpuUsage = !mSettings.fpsShowCpuUsage;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_GPU_USAGE:
+                mSettings.fpsShowGpuUsage = !mSettings.fpsShowGpuUsage;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_CPU_TEMP:
+                mSettings.fpsShowCpuTemp = !mSettings.fpsShowCpuTemp;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_GPU_TEMP:
+                mSettings.fpsShowGpuTemp = !mSettings.fpsShowGpuTemp;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_FPS_BATT_TEMP:
+                mSettings.fpsShowBattTemp = !mSettings.fpsShowBattTemp;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_SEG_FPS_TEMP_UNIT:
+                mSettings.fpsTempFahrenheit = (hb.arg0 != 0);
                 port_play_ui_se(PORT_UI_SE_TICK);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
@@ -3082,6 +3202,12 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimHaptics, mSettings.modAdvancedHaptics);
     updateSwAnim(mSwAnimFlightEverywhere, mSettings.modFlightEverywhere);
     updateSwAnim(mSwAnimFpsCounter, mSettings.showFpsCounter);
+    updateSwAnim(mSwAnimFpsShowFps, mSettings.fpsShowFps);
+    updateSwAnim(mSwAnimFpsCpuUsage, mSettings.fpsShowCpuUsage);
+    updateSwAnim(mSwAnimFpsGpuUsage, mSettings.fpsShowGpuUsage);
+    updateSwAnim(mSwAnimFpsCpuTemp, mSettings.fpsShowCpuTemp);
+    updateSwAnim(mSwAnimFpsGpuTemp, mSettings.fpsShowGpuTemp);
+    updateSwAnim(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp);
     updateSwAnim(mSwAnimSwapSticks, mSettings.padSwapSticks);
     updateSwAnim(mSwAnimInvertRightX, mSettings.padInvertRightX);
     updateSwAnim(mSwAnimInvertRightY, mSettings.padInvertRightY);
@@ -3806,12 +3932,11 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         float fpsScale = std::max(0.60f, std::min(2.20f, mSettings.fpsScale));
         float fs = baseDpi * fpsScale;
 
-        char fpsTxt[32];
-        if (mDisplayedFps >= 0) {
-            snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
-        } else {
-            snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
-        }
+        bool wantCpu = mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp;
+        bool wantGpu = mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp;
+        bool wantBatt = mSettings.fpsShowBattTemp;
+        bool wantFps = mSettings.fpsShowFps || (!wantCpu && !wantGpu && !wantBatt);
+        bool compactSingleFps = (wantFps && !wantCpu && !wantGpu && !wantBatt);
 
         Color dotCol = rgba(0.45f, 0.65f, 0.85f, 0.90f);
         if (mDisplayedFps >= 55) {
@@ -3822,21 +3947,129 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             dotCol = rgba(0.960f, 0.360f, 0.360f, 1.0f); // Coral red
         }
 
-        float pillR = fpsH * 0.5f;
-        if (!drawSmgCapsule(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, smg_ui::TEX_BTN_C,
-                            rgba(0.32f, 0.72f, 0.96f, 0.85f), rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
-            drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
-            float inset = 1.2f * baseDpi;
-            drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset, std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
+        if (compactSingleFps) {
+            char fpsTxt[32];
+            if (mDisplayedFps >= 0) {
+                snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
+            } else {
+                snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
+            }
+            float pillR = fpsH * 0.5f;
+            if (!drawSmgCapsule(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, smg_ui::TEX_BTN_C,
+                                rgba(0.32f, 0.72f, 0.96f, 0.85f), rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
+                drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
+                float inset = 1.2f * baseDpi;
+                drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset, std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
+            }
+            drawCircle(fpsX + 12.0f * fs, fpsY + fpsH * 0.5f, 4.0f * fs, dotCol);
+            char numOnly[16];
+            if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
+                drawSmgDigits(numOnly, fpsX + 22.0f * fs, fpsY + 21.0f * fs, 18.0f * fs, rgba(1, 1, 1, 1), 0)) {
+                drawText("FPS", fpsX + fpsW - 8.0f * fs, fpsY + 19.2f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
+            } else {
+                drawText(fpsTxt, fpsX + 22.0f * fs, fpsY + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+            }
+            return;
         }
-        drawCircle(fpsX + 12.0f * fs, fpsY + fpsH * 0.5f, 4.0f * fs, dotCol);
-        char numOnly[16];
-        if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
-            drawSmgDigits(numOnly, fpsX + 22.0f * fs, fpsY + 21.0f * fs, 18.0f * fs, rgba(1, 1, 1, 1), 0)) {
-            drawText("FPS", fpsX + fpsW - 8.0f * fs, fpsY + 19.2f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
-        } else {
-            drawText(fpsTxt, fpsX + 22.0f * fs, fpsY + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+
+        // Multi-metric SMG translucent glass card
+        float cardR = std::min(fpsH * 0.35f, 11.0f * fs);
+        drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, cardR, rgba(0.30f, 0.72f, 0.96f, 0.80f));
+        float inset = 1.2f * std::max(0.8f, fs);
+        drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset,
+                      std::max(1.0f, cardR - inset), rgba(0.03f, 0.11f, 0.20f, 0.86f));
+        // Subtle glossy top highlight
+        drawRoundRect(fpsX + inset + 2.0f * fs, fpsY + inset + 1.0f * fs,
+                      fpsX + fpsW - inset - 2.0f * fs, fpsY + inset + 4.5f * fs,
+                      2.0f * fs, rgba(0.70f, 0.90f, 1.0f, 0.11f));
+
+        mobile_perf::PerfStats ps = mobile_perf::getStats();
+        bool useF = mSettings.fpsTempFahrenheit;
+        auto toUnit = [&](float c) { return useF ? (c * 1.8f + 32.0f) : c; };
+        const char* uLbl = useF ? "F" : "C";
+
+        auto usageColor = [](float pct) -> Color {
+            if (pct < 0.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
+            if (pct >= 85.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
+            if (pct >= 65.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
+            return rgba(0.76f, 0.94f, 1.0f, 1.0f);
+        };
+        auto chipTempColor = [](float c) -> Color {
+            if (c < -100.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
+            if (c >= 85.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
+            if (c >= 70.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
+            return rgba(0.38f, 0.92f, 0.62f, 1.0f);
+        };
+        auto battTempColor = [](float c) -> Color {
+            if (c < -100.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
+            if (c >= 43.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
+            if (c >= 38.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
+            return rgba(0.38f, 0.92f, 0.62f, 1.0f);
+        };
+
+        float padL = 9.0f * fs;
+        float padR = 9.0f * fs;
+        float curY = fpsY + 5.0f * fs;
+        float labelTs = 0.28f * fs;
+        float valTs = 0.31f * fs;
+        Color lblCol = rgba(0.64f, 0.84f, 0.98f, 0.92f);
+
+        if (wantFps) {
+            float rowMid = curY + 11.5f * fs;
+            drawCircle(fpsX + padL + 3.5f * fs, rowMid, 3.8f * fs, dotCol);
+            char numOnly[16];
+            if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
+                drawSmgDigits(numOnly, fpsX + padL + 12.0f * fs, curY + 19.5f * fs, 16.5f * fs, rgba(1, 1, 1, 1), 0)) {
+                drawText("FPS", fpsX + fpsW - padR, curY + 17.5f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
+            } else {
+                char fpsTxt[32];
+                if (mDisplayedFps >= 0) snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
+                else snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
+                drawText(fpsTxt, fpsX + padL + 12.0f * fs, curY + 17.5f * fs, 0.33f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+            }
+            curY += 24.0f * fs;
+            if (wantCpu || wantGpu || wantBatt) {
+                drawLine(fpsX + padL, curY - 1.5f * fs, fpsX + fpsW - padR, curY - 1.5f * fs, 1.0f * std::max(0.7f, fs), rgba(0.45f, 0.78f, 0.98f, 0.28f));
+            }
         }
+
+        auto drawMetricRow = [&](const char* label, bool hasUse, float useVal, bool hasTemp, float tempC, bool isBatt) {
+            float baseLine = curY + 15.0f * fs;
+            drawText(label, fpsX + padL, baseLine, labelTs, lblCol, 0);
+            float rightX = fpsX + fpsW - padR;
+            if (hasTemp) {
+                char tBuf[20];
+                if (tempC > -100.0f) {
+                    if (isBatt) snprintf(tBuf, sizeof(tBuf), "%.1f%s", toUnit(tempC), uLbl);
+                    else snprintf(tBuf, sizeof(tBuf), "%d%s", (int)lroundf(toUnit(tempC)), uLbl);
+                } else {
+                    snprintf(tBuf, sizeof(tBuf), "--%s", uLbl);
+                }
+                Color tc = isBatt ? battTempColor(tempC) : chipTempColor(tempC);
+                drawText(tBuf, rightX, baseLine, valTs, tc, 2);
+                if (hasUse) {
+                    // Place usage cleanly to the left of the temperature readout
+                    float tAdv = 0.0f;
+                    const ui_font::Face& face = ui_font::kFaces[0];
+                    const char* refT = useF ? "199F" : "99C";
+                    for (const char* p = refT; *p; p++) tAdv += (face.glyphs[*p - 32].advance * 0.25f) * valTs;
+                    char uBuf[16];
+                    if (useVal >= 0.0f) snprintf(uBuf, sizeof(uBuf), "%d%%", (int)lroundf(useVal));
+                    else snprintf(uBuf, sizeof(uBuf), "--%%");
+                    drawText(uBuf, rightX - tAdv - 9.0f * fs, baseLine, valTs, usageColor(useVal), 2);
+                }
+            } else if (hasUse) {
+                char uBuf[16];
+                if (useVal >= 0.0f) snprintf(uBuf, sizeof(uBuf), "%d%%", (int)lroundf(useVal));
+                else snprintf(uBuf, sizeof(uBuf), "--%%");
+                drawText(uBuf, rightX, baseLine, valTs, usageColor(useVal), 2);
+            }
+            curY += 20.0f * fs;
+        };
+
+        if (wantCpu) drawMetricRow("CPU", mSettings.fpsShowCpuUsage, ps.cpuUsage, mSettings.fpsShowCpuTemp, ps.cpuTempC, false);
+        if (wantGpu) drawMetricRow("GPU", mSettings.fpsShowGpuUsage, ps.gpuUsage, mSettings.fpsShowGpuTemp, ps.gpuTempC, false);
+        if (wantBatt) drawMetricRow("BAT", false, -1.0f, true, ps.batteryTempC, true);
     };
 
     // -------------------------------------------------------------
@@ -5084,19 +5317,31 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowToggle(y + 3 * rowH, true, "HD UI & Textures", "Sharp upscaled HUD and icons", mSwAnimHdUi, HIT_TOGGLE_HD_UI);
                     drawRowToggle(y + 4 * rowH, true, "Wii Remote Splash", "Show safety screen on startup", mSwAnimWiiStrap, HIT_TOGGLE_WII_STRAP);
 
-                    int fpsRows = mSettings.showFpsCounter ? 4 : 2;
-                    float y2 = beginGroup("Frame Rate", fpsRows * rowH);
+                    bool anyTempOn = mSettings.fpsShowCpuTemp || mSettings.fpsShowGpuTemp || mSettings.fpsShowBattTemp;
+                    int fpsRows = mSettings.showFpsCounter ? (10 + (anyTempOn ? 1 : 0)) : 2;
+                    float y2 = beginGroup("Frame Rate & Monitor", fpsRows * rowH);
                     int fpsCap = std::max(30, std::min(60, mSettings.fpsLimit));
                     char fVal[20];
                     snprintf(fVal, sizeof(fVal), "%d FPS", fpsCap);
                     drawRowSlider(y2 + 0 * rowH, false, "FPS Limit", fVal, (float)(fpsCap - 30) / 30.0f, 4, HIT_SLIDER_FPS_LIMIT);
-                    drawRowToggle(y2 + 1 * rowH, true, "FPS Counter", nullptr, mSwAnimFpsCounter, HIT_TOGGLE_FPS_COUNTER);
+                    drawRowToggle(y2 + 1 * rowH, true, "FPS Counter", "Show performance overlay", mSwAnimFpsCounter, HIT_TOGGLE_FPS_COUNTER);
                     if (mSettings.showFpsCounter) {
-                        float ry = y2 + 2 * rowH;
+                        int rIdx = 2;
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "Show FPS", nullptr, mSwAnimFpsShowFps, HIT_TOGGLE_FPS_SHOW_FPS);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "CPU Usage", nullptr, mSwAnimFpsCpuUsage, HIT_TOGGLE_FPS_CPU_USAGE);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "GPU Usage", nullptr, mSwAnimFpsGpuUsage, HIT_TOGGLE_FPS_GPU_USAGE);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "CPU Temp", nullptr, mSwAnimFpsCpuTemp, HIT_TOGGLE_FPS_CPU_TEMP);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "GPU Temp", nullptr, mSwAnimFpsGpuTemp, HIT_TOGGLE_FPS_GPU_TEMP);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "Battery Temp", nullptr, mSwAnimFpsBattTemp, HIT_TOGGLE_FPS_BATT_TEMP);
+                        if (anyTempOn) {
+                            static const char* kTempUnits[2] = { "C", "F" };
+                            drawRowSeg(y2 + rIdx++ * rowH, true, "Temp Unit", 136.0f * uiScale, kTempUnits, 2, mSettings.fpsTempFahrenheit ? 1 : 0, HIT_SEG_FPS_TEMP_UNIT);
+                        }
+                        float ry = y2 + rIdx++ * rowH;
                         drawRowDivider(colX0, colX1, ry);
                         float midY = ry + rowH * 0.5f;
                         char pctBuf[32];
-                        snprintf(pctBuf, sizeof(pctBuf), "FPS Size (%d%%)", (int)lroundf(mSettings.fpsScale * 100.0f));
+                        snprintf(pctBuf, sizeof(pctBuf), "Overlay Size (%d%%)", (int)lroundf(mSettings.fpsScale * 100.0f));
                         drawText(pctBuf, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
                         float bw = 46.0f * uiScale, gap = 8.0f * uiScale;
                         float bx1 = colX1 - padX, bx0 = bx1 - bw;
@@ -5107,7 +5352,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                         pushDeckHit(ax0, by0 - 4.0f * uiScale, ax1, by1 + 4.0f * uiScale, HIT_STEP_FPS_SCALE, -1);
                         pushDeckHit(bx0, by0 - 4.0f * uiScale, bx1, by1 + 4.0f * uiScale, HIT_STEP_FPS_SCALE, 1);
 
-                        drawRowDualAction(y2 + 3 * rowH, true, "Counter Position", "Move", true, HIT_FPS_EDIT, "Reset", HIT_FPS_RESET);
+                        drawRowDualAction(y2 + rIdx * rowH, true, "Overlay Position", "Move", true, HIT_FPS_EDIT, "Reset", HIT_FPS_RESET);
                     }
                 } else if (mPlusEdition && mSettingsTab == 2) {
                     // ---------- Mods (Plus) ----------
