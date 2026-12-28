@@ -107,6 +107,7 @@ struct Settings {
     bool fpsShowCpuTemp = false;
     bool fpsShowGpuTemp = false;
     bool fpsShowBattTemp = false;
+    bool fpsShowBattPct = false;
     bool fpsTempFahrenheit = false;
     float fpsOffsetX = 0.0f;
     float fpsOffsetY = 0.0f;
@@ -243,6 +244,7 @@ private:
     float mSwAnimFpsCpuTemp = 0.0f;
     float mSwAnimFpsGpuTemp = 0.0f;
     float mSwAnimFpsBattTemp = 0.0f;
+    float mSwAnimFpsBattPct = 0.0f;
     float mSwAnimSwapSticks = 0.0f;
     float mSwAnimInvertRightX = 0.0f;
     float mSwAnimInvertRightY = 0.0f;

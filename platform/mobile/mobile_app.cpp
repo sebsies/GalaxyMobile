@@ -1657,8 +1657,8 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
         mobile_haptics::updateRumble(port_input_rumble(0));
         {
             const auto& ms = mobile_ui::get().settings();
-            if (ms.showFpsCounter && (ms.fpsShowCpuUsage || ms.fpsShowGpuUsage || ms.fpsShowCpuTemp || ms.fpsShowGpuTemp || ms.fpsShowBattTemp)) {
-                if (mobile_perf::poll(ms.fpsShowCpuUsage, ms.fpsShowGpuUsage, ms.fpsShowCpuTemp, ms.fpsShowGpuTemp, ms.fpsShowBattTemp)) {
+            if (ms.showFpsCounter && (ms.fpsShowCpuUsage || ms.fpsShowGpuUsage || ms.fpsShowCpuTemp || ms.fpsShowGpuTemp || ms.fpsShowBattTemp || ms.fpsShowBattPct)) {
+                if (mobile_perf::poll(ms.fpsShowCpuUsage, ms.fpsShowGpuUsage, ms.fpsShowCpuTemp, ms.fpsShowGpuTemp, ms.fpsShowBattTemp, ms.fpsShowBattPct)) {
                     mobile_ui::get().invalidatePerf();
                 }
             }

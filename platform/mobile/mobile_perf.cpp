@@ -24,6 +24,7 @@ static JavaVM* sJavaVM = nullptr;
 static jobject sActivityGlobalRef = nullptr;
 static jclass sAppInstallerClass = nullptr;
 static jmethodID sGetBattTempMethod = nullptr;
+static jmethodID sGetBattInfoMethod = nullptr;
 static jmethodID sGetCpuTempMethod = nullptr;
 static bool sInitialized = false;
 
@@ -365,33 +366,50 @@ static float readMaxThermal(const std::vector<std::string>& paths) {
     return best;
 }
 
-static float readBatteryTempC() {
-    // 1. Android sticky ACTION_BATTERY_CHANGED intent (always works unrooted)
-    if (sInitialized && sActivityGlobalRef && sAppInstallerClass && sGetBattTempMethod) {
+static void readBatteryInfo(float& outTempC, int& outPct, bool& outCharging) {
+    outTempC = -1000.0f;
+    outPct = -1;
+    outCharging = false;
+    // 1. Android sticky ACTION_BATTERY_CHANGED intent (single read for temp, %, charging)
+    if (sInitialized && sActivityGlobalRef && sAppInstallerClass && sGetBattInfoMethod) {
         bool attached = false;
         JNIEnv* env = getEnv(&attached);
         if (env) {
-            jint tenths = env->CallStaticIntMethod(sAppInstallerClass, sGetBattTempMethod, sActivityGlobalRef);
+            jintArray arr = (jintArray)env->CallStaticObjectMethod(sAppInstallerClass, sGetBattInfoMethod, sActivityGlobalRef);
             if (env->ExceptionCheck()) {
                 env->ExceptionClear();
-                tenths = -99999;
+                arr = nullptr;
+            }
+            if (arr) {
+                if (env->GetArrayLength(arr) >= 3) {
+                    jint vals[3] = { -99999, -1, 0 };
+                    env->GetIntArrayRegion(arr, 0, 3, vals);
+                    if (vals[0] > -1000 && vals[0] < 1500) {
+                        float c = (float)vals[0] * 0.1f;
+                        if (c >= -20.0f && c <= 100.0f) outTempC = c;
+                    }
+                    if (vals[1] >= 0 && vals[1] <= 100) {
+                        outPct = (int)vals[1];
+                    }
+                    outCharging = (vals[2] != 0);
+                }
+                env->DeleteLocalRef(arr);
             }
             if (attached && sJavaVM) {
                 sJavaVM->DetachCurrentThread();
             }
-            if (tenths > -1000 && tenths < 1500) {
-                float c = (float)tenths * 0.1f;
-                if (c >= -20.0f && c <= 100.0f) return c;
-            }
         }
     }
-    // 2. Sysfs fallback
+    // 2. Sysfs fallbacks
     char buf[64];
-    if (readLineFile("/sys/class/power_supply/battery/temp", buf, sizeof(buf))) {
+    if (outTempC < -100.0f && readLineFile("/sys/class/power_supply/battery/temp", buf, sizeof(buf))) {
         float c = normalizeTempC(strtol(buf, nullptr, 10));
-        if (c > -20.0f && c < 100.0f) return c;
+        if (c > -20.0f && c < 100.0f) outTempC = c;
     }
-    return -1000.0f;
+    if (outPct < 0 && readLineFile("/sys/class/power_supply/battery/capacity", buf, sizeof(buf))) {
+        long p = strtol(buf, nullptr, 10);
+        if (p >= 0 && p <= 100) outPct = (int)p;
+    }
 }
 
 static float readCpuTempFallbackJava() {
@@ -460,6 +478,9 @@ void init(JavaVM* vm, jobject activity) {
         sGetBattTempMethod = env->GetStaticMethodID(sAppInstallerClass, "getBatteryTempTenths", "(Landroid/app/Activity;)I");
         if (env->ExceptionCheck()) { env->ExceptionClear(); sGetBattTempMethod = nullptr; }
 
+        sGetBattInfoMethod = env->GetStaticMethodID(sAppInstallerClass, "getBatteryInfo", "(Landroid/app/Activity;)[I");
+        if (env->ExceptionCheck()) { env->ExceptionClear(); sGetBattInfoMethod = nullptr; }
+
         sGetCpuTempMethod = env->GetStaticMethodID(sAppInstallerClass, "getCpuTempFallback", "(Landroid/app/Activity;)F");
         if (env->ExceptionCheck()) { env->ExceptionClear(); sGetCpuTempMethod = nullptr; }
     }
@@ -468,7 +489,7 @@ void init(JavaVM* vm, jobject activity) {
         sJavaVM->DetachCurrentThread();
     }
     sInitialized = (sAppInstallerClass != nullptr);
-    PERF_LOG("Initialized mobile_perf (battTemp=%d, cpuTempFb=%d)", sGetBattTempMethod != nullptr, sGetCpuTempMethod != nullptr);
+    PERF_LOG("Initialized mobile_perf (battInfo=%d, cpuTempFb=%d)", sGetBattInfoMethod != nullptr, sGetCpuTempMethod != nullptr);
 }
 
 void shutdown() {
@@ -484,15 +505,17 @@ void shutdown() {
         if (attached) sJavaVM->DetachCurrentThread();
     }
     sGetBattTempMethod = nullptr;
+    sGetBattInfoMethod = nullptr;
     sGetCpuTempMethod = nullptr;
 }
 
-bool poll(bool wantCpuUsage, bool wantGpuUsage, bool wantCpuTemp, bool wantGpuTemp, bool wantBattTemp) {
+bool poll(bool wantCpuUsage, bool wantGpuUsage, bool wantCpuTemp, bool wantGpuTemp, bool wantBattTemp, bool wantBattPct) {
     unsigned int mask = (wantCpuUsage ? 1u : 0u) |
                         (wantGpuUsage ? 2u : 0u) |
                         (wantCpuTemp  ? 4u : 0u) |
                         (wantGpuTemp  ? 8u : 0u) |
-                        (wantBattTemp ? 16u : 0u);
+                        (wantBattTemp ? 16u : 0u) |
+                        (wantBattPct  ? 32u : 0u);
     if (mask == 0) return false;
 
     int64_t t = nowNs();
@@ -543,8 +566,14 @@ bool poll(bool wantCpuUsage, bool wantGpuUsage, bool wantCpuTemp, bool wantGpuTe
     if (wantGpuTemp) {
         next.gpuTempC = sGpuThermalPaths.empty() ? -1000.0f : readMaxThermal(sGpuThermalPaths);
     }
-    if (wantBattTemp) {
-        next.batteryTempC = readBatteryTempC();
+    if (wantBattTemp || wantBattPct) {
+        float bt = -1000.0f;
+        int bp = -1;
+        bool chg = false;
+        readBatteryInfo(bt, bp, chg);
+        if (wantBattTemp) next.batteryTempC = bt;
+        if (wantBattPct) next.batteryPct = bp;
+        next.batteryCharging = chg;
     }
 
     std::lock_guard<std::mutex> lock(sMutex);

@@ -275,6 +275,30 @@ public class AppInstaller {
         return Integer.MIN_VALUE;
     }
 
+    // Returns {tempTenths, levelPct (0..100 or -1), isCharging (0 or 1)} in one sticky read.
+    public static int[] getBatteryInfo(Activity activity) {
+        int[] out = new int[] { Integer.MIN_VALUE, -1, 0 };
+        if (activity == null) return out;
+        try {
+            android.content.IntentFilter filter = new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);
+            android.content.Intent status = activity.registerReceiver(null, filter);
+            if (status != null) {
+                out[0] = status.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+                int level = status.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                int scale = status.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+                if (level >= 0 && scale > 0) {
+                    out[1] = Math.max(0, Math.min(100, Math.round((level * 100.0f) / scale)));
+                }
+                int st = status.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                if (st == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                    st == android.os.BatteryManager.BATTERY_STATUS_FULL) {
+                    out[2] = 1;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
     public static float getCpuTempFallback(Activity activity) {
         if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1000.0f;
         try {

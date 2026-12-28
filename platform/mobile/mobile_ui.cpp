@@ -155,6 +155,7 @@ enum UiHitKind {
     HIT_TOGGLE_FPS_CPU_TEMP,
     HIT_TOGGLE_FPS_GPU_TEMP,
     HIT_TOGGLE_FPS_BATT_TEMP,
+    HIT_TOGGLE_FPS_BATT_PCT,
     HIT_SEG_FPS_TEMP_UNIT,
     HIT_STEP_FPS_SCALE,
     HIT_FPS_EDIT,
@@ -822,6 +823,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "fps_show_cpu_temp")) fpsShowCpuTemp = (val > 0.5f);
             else if (!strcmp(key, "fps_show_gpu_temp")) fpsShowGpuTemp = (val > 0.5f);
             else if (!strcmp(key, "fps_show_batt_temp")) fpsShowBattTemp = (val > 0.5f);
+            else if (!strcmp(key, "fps_show_batt_pct")) fpsShowBattPct = (val > 0.5f);
             else if (!strcmp(key, "fps_temp_fahrenheit")) fpsTempFahrenheit = (val > 0.5f);
             else if (!strcmp(key, "fps_offset_x")) fpsOffsetX = val;
             else if (!strcmp(key, "fps_offset_y")) fpsOffsetY = val;
@@ -894,6 +896,7 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "fps_show_cpu_temp=%d\n", fpsShowCpuTemp ? 1 : 0);
     fprintf(f, "fps_show_gpu_temp=%d\n", fpsShowGpuTemp ? 1 : 0);
     fprintf(f, "fps_show_batt_temp=%d\n", fpsShowBattTemp ? 1 : 0);
+    fprintf(f, "fps_show_batt_pct=%d\n", fpsShowBattPct ? 1 : 0);
     fprintf(f, "fps_temp_fahrenheit=%d\n", fpsTempFahrenheit ? 1 : 0);
     fprintf(f, "fps_offset_x=%.1f\n", fpsOffsetX);
     fprintf(f, "fps_offset_y=%.1f\n", fpsOffsetY);
@@ -973,6 +976,7 @@ void UIOverlay::setSavePath(const std::string& path) {
     mSwAnimFpsCpuTemp = mSettings.fpsShowCpuTemp ? 1.0f : 0.0f;
     mSwAnimFpsGpuTemp = mSettings.fpsShowGpuTemp ? 1.0f : 0.0f;
     mSwAnimFpsBattTemp = mSettings.fpsShowBattTemp ? 1.0f : 0.0f;
+    mSwAnimFpsBattPct = mSettings.fpsShowBattPct ? 1.0f : 0.0f;
 }
 
 bool UIOverlay::needsRedraw() {
@@ -1030,7 +1034,8 @@ bool UIOverlay::needsRedraw() {
         switchActive(mSwAnimFpsGpuUsage, mSettings.fpsShowGpuUsage) ||
         switchActive(mSwAnimFpsCpuTemp, mSettings.fpsShowCpuTemp) ||
         switchActive(mSwAnimFpsGpuTemp, mSettings.fpsShowGpuTemp) ||
-        switchActive(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp)) {
+        switchActive(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp) ||
+        switchActive(mSwAnimFpsBattPct, mSettings.fpsShowBattPct)) {
         return true;
     }
     bool d = mDirty;
@@ -1312,6 +1317,95 @@ void UIOverlay::setLoadingState(bool loading) {
     }
 }
 
+namespace {
+struct MonitorLayout {
+    enum Kind { PILL_FPS = 0, PILL_CPU, PILL_GPU, PILL_BAT };
+    struct Pill {
+        Kind kind;
+        float x, y, w, h; // relative to cluster origin (0,0)
+    };
+    Pill pills[4];
+    int count = 0;
+    float totalW = 0.0f;
+    float totalH = 0.0f;
+    float pillH = 0.0f;
+};
+
+static MonitorLayout calcMonitorLayout(const Settings& s, float fs, float uiScale, float fpsScale, float& outBaseW) {
+    MonitorLayout m;
+    auto measureUi = [](const char* str, float ts) -> float {
+        const ui_font::Face& face = ui_font::kFaces[0];
+        float adv = 0.0f;
+        for (const char* p = str; *p; p++) {
+            char ch = *p;
+            if (ch >= 32 && ch < 127) adv += (face.glyphs[ch - 32].advance * 0.25f) * ts;
+        }
+        return adv;
+    };
+
+    bool wantCpu = s.fpsShowCpuUsage || s.fpsShowCpuTemp;
+    bool wantGpu = s.fpsShowGpuUsage || s.fpsShowGpuTemp;
+    bool wantBat = s.fpsShowBattPct || s.fpsShowBattTemp;
+    bool wantFps = s.fpsShowFps || (!wantCpu && !wantGpu && !wantBat);
+
+    float pillH = 28.0f * fs;
+    float gapX = 5.0f * fs;
+    float gapY = 5.0f * fs;
+    m.pillH = pillH;
+
+    // Approximate SMG NumberFont digit advance at 16.5..18 pxHeight (conservatively generous to prevent clipping)
+    float digW = 9.5f * fs;
+    float unitTs = 0.25f * fs;
+    float lblTs = 0.24f * fs;
+
+    auto calcFpsW = [&]() -> float {
+        float refW = measureUi("888 FPS", 0.34f * uiScale);
+        return std::max(84.0f * uiScale, refW + 33.0f * uiScale) * fpsScale;
+    };
+    auto calcChipW = [&](const char* lbl, bool hasUse, bool hasTemp) -> float {
+        float w = 10.0f * fs + 7.5f * fs + 5.5f * fs + measureUi(lbl, lblTs) + 5.5f * fs;
+        if (hasUse) w += 3.0f * digW + measureUi("%", unitTs);
+        if (hasUse && hasTemp) w += 9.5f * fs;
+        if (hasTemp) w += (s.fpsTempFahrenheit ? 3.0f : 2.0f) * digW + measureUi(s.fpsTempFahrenheit ? "F" : "C", unitTs);
+        w += 10.0f * fs;
+        return w;
+    };
+    auto calcBatW = [&](bool hasPct, bool hasTemp) -> float {
+        // left pad + battery icon (17*fs) + gap + content + right pad
+        float w = 10.0f * fs + 17.5f * fs + 5.0f * fs;
+        if (hasPct) w += 3.0f * digW + measureUi("%", unitTs);
+        if (hasPct && hasTemp) w += 9.5f * fs;
+        if (hasTemp) w += (s.fpsTempFahrenheit ? 3.0f : 2.0f) * digW + measureUi(s.fpsTempFahrenheit ? "F" : "C", unitTs);
+        w += 10.0f * fs;
+        return w;
+    };
+
+    float ws[4] = {};
+    if (wantFps) { m.pills[m.count].kind = MonitorLayout::PILL_FPS; ws[m.count] = calcFpsW(); m.count++; }
+    if (wantCpu) { m.pills[m.count].kind = MonitorLayout::PILL_CPU; ws[m.count] = calcChipW("CPU", s.fpsShowCpuUsage, s.fpsShowCpuTemp); m.count++; }
+    if (wantGpu) { m.pills[m.count].kind = MonitorLayout::PILL_GPU; ws[m.count] = calcChipW("GPU", s.fpsShowGpuUsage, s.fpsShowGpuTemp); m.count++; }
+    if (wantBat) { m.pills[m.count].kind = MonitorLayout::PILL_BAT; ws[m.count] = calcBatW(s.fpsShowBattPct, s.fpsShowBattTemp); m.count++; }
+
+    // Up to 2 pills per row so the cluster stays compact & balanced
+    float rowW[2] = { 0.0f, 0.0f };
+    int rows = (m.count > 2) ? 2 : 1;
+    for (int i = 0; i < m.count; i++) {
+        int r = (i < 2) ? 0 : 1;
+        int c = (i < 2) ? i : (i - 2);
+        m.pills[i].x = rowW[r] + (c > 0 ? gapX : 0.0f);
+        m.pills[i].y = r * (pillH + gapY);
+        m.pills[i].w = ws[i];
+        m.pills[i].h = pillH;
+        rowW[r] = m.pills[i].x + ws[i];
+    }
+
+    m.totalW = std::max(rowW[0], rowW[1]);
+    m.totalH = rows * pillH + (rows - 1) * gapY;
+    outBaseW = (fpsScale > 0.001f) ? (m.totalW / fpsScale) : m.totalW;
+    return m;
+}
+} // namespace
+
 void UIOverlay::computeFpsRect(int screenW, int screenH, float& outX, float& outY, float& outW, float& outH, float& outBaseW) const {
     float w = (float)screenW;
     float h = (float)screenH;
@@ -1319,61 +1413,9 @@ void UIOverlay::computeFpsRect(int screenW, int screenH, float& outX, float& out
     float fpsScale = std::max(0.60f, std::min(2.20f, mSettings.fpsScale));
     float fs = uiScale * fpsScale;
 
-    auto measureRef = [](const char* s, float ts) -> float {
-        const ui_font::Face& face = ui_font::kFaces[0];
-        float adv = 0.0f;
-        for (const char* p = s; *p; p++) {
-            char ch = *p;
-            if (ch >= 32 && ch < 127) adv += (face.glyphs[ch - 32].advance * 0.25f) * ts;
-        }
-        return adv;
-    };
-
-    bool wantCpu = mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp;
-    bool wantGpu = mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp;
-    bool wantBatt = mSettings.fpsShowBattTemp;
-    bool wantFps = mSettings.fpsShowFps || (!wantCpu && !wantGpu && !wantBatt);
-
-    int rows = (wantFps ? 1 : 0) + (wantCpu ? 1 : 0) + (wantGpu ? 1 : 0) + (wantBatt ? 1 : 0);
-    bool compactSingleFps = (wantFps && !wantCpu && !wantGpu && !wantBatt);
-
-    if (compactSingleFps) {
-        float refW = measureRef("888 FPS", 0.34f * uiScale);
-        outBaseW = std::max(84.0f * uiScale, refW + 33.0f * uiScale);
-        outW = outBaseW * fpsScale;
-        outH = 28.0f * fs;
-    } else {
-        float labelTs = 0.28f * uiScale;
-        float valTs = 0.31f * uiScale;
-        float minW = 92.0f * uiScale;
-        if (wantFps) {
-            minW = std::max(minW, measureRef("888 FPS", 0.34f * uiScale) + 34.0f * uiScale);
-        }
-        if (mSettings.fpsShowCpuUsage && mSettings.fpsShowCpuTemp) {
-            float rw = measureRef("CPU", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "100%  199F" : "100%  99C", valTs) + 28.0f * uiScale;
-            minW = std::max(minW, rw);
-        } else if (mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp) {
-            float rw = measureRef("CPU", labelTs) + measureRef(mSettings.fpsShowCpuTemp ? (mSettings.fpsTempFahrenheit ? "199F" : "99C") : "100%", valTs) + 26.0f * uiScale;
-            minW = std::max(minW, rw);
-        }
-        if (mSettings.fpsShowGpuUsage && mSettings.fpsShowGpuTemp) {
-            float rw = measureRef("GPU", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "100%  199F" : "100%  99C", valTs) + 28.0f * uiScale;
-            minW = std::max(minW, rw);
-        } else if (mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp) {
-            float rw = measureRef("GPU", labelTs) + measureRef(mSettings.fpsShowGpuTemp ? (mSettings.fpsTempFahrenheit ? "199F" : "99C") : "100%", valTs) + 26.0f * uiScale;
-            minW = std::max(minW, rw);
-        }
-        if (wantBatt) {
-            float rw = measureRef("BAT", labelTs) + measureRef(mSettings.fpsTempFahrenheit ? "120.0F" : "50.0C", valTs) + 26.0f * uiScale;
-            minW = std::max(minW, rw);
-        }
-        outBaseW = minW;
-        outW = outBaseW * fpsScale;
-        float rowH = 20.0f * fs;
-        float topRowH = wantFps ? (24.0f * fs) : 0.0f;
-        int extraRows = rows - (wantFps ? 1 : 0);
-        outH = topRowH + extraRows * rowH + 10.0f * fs;
-    }
+    MonitorLayout ml = calcMonitorLayout(mSettings, fs, uiScale, fpsScale, outBaseW);
+    outW = ml.totalW;
+    outH = ml.totalH;
 
     float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
     float baseX = 70.0f * uiScale + cutoutInset;
@@ -2301,6 +2343,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
                 break;
+            case HIT_TOGGLE_FPS_BATT_PCT:
+                mSettings.fpsShowBattPct = !mSettings.fpsShowBattPct;
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
             case HIT_SEG_FPS_TEMP_UNIT:
                 mSettings.fpsTempFahrenheit = (hb.arg0 != 0);
                 port_play_ui_se(PORT_UI_SE_TICK);
@@ -3208,6 +3256,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimFpsCpuTemp, mSettings.fpsShowCpuTemp);
     updateSwAnim(mSwAnimFpsGpuTemp, mSettings.fpsShowGpuTemp);
     updateSwAnim(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp);
+    updateSwAnim(mSwAnimFpsBattPct, mSettings.fpsShowBattPct);
     updateSwAnim(mSwAnimSwapSticks, mSettings.padSwapSticks);
     updateSwAnim(mSwAnimInvertRightX, mSettings.padInvertRightX);
     updateSwAnim(mSwAnimInvertRightY, mSettings.padInvertRightY);
@@ -3928,148 +3977,229 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     auto drawFpsPill = [&]() {
         float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
         computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
-        (void)fpsBaseW;
+        (void)fpsW; (void)fpsH; (void)fpsBaseW;
         float fpsScale = std::max(0.60f, std::min(2.20f, mSettings.fpsScale));
         float fs = baseDpi * fpsScale;
 
-        bool wantCpu = mSettings.fpsShowCpuUsage || mSettings.fpsShowCpuTemp;
-        bool wantGpu = mSettings.fpsShowGpuUsage || mSettings.fpsShowGpuTemp;
-        bool wantBatt = mSettings.fpsShowBattTemp;
-        bool wantFps = mSettings.fpsShowFps || (!wantCpu && !wantGpu && !wantBatt);
-        bool compactSingleFps = (wantFps && !wantCpu && !wantGpu && !wantBatt);
-
-        Color dotCol = rgba(0.45f, 0.65f, 0.85f, 0.90f);
-        if (mDisplayedFps >= 55) {
-            dotCol = rgba(0.290f, 0.871f, 0.502f, 1.0f); // Emerald green
-        } else if (mDisplayedFps >= 35) {
-            dotCol = rgba(0.984f, 0.749f, 0.141f, 1.0f); // Amber
-        } else if (mDisplayedFps >= 0) {
-            dotCol = rgba(0.960f, 0.360f, 0.360f, 1.0f); // Coral red
-        }
-
-        if (compactSingleFps) {
-            char fpsTxt[32];
-            if (mDisplayedFps >= 0) {
-                snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
-            } else {
-                snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
-            }
-            float pillR = fpsH * 0.5f;
-            if (!drawSmgCapsule(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, smg_ui::TEX_BTN_C,
-                                rgba(0.32f, 0.72f, 0.96f, 0.85f), rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
-                drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
-                float inset = 1.2f * baseDpi;
-                drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset, std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
-            }
-            drawCircle(fpsX + 12.0f * fs, fpsY + fpsH * 0.5f, 4.0f * fs, dotCol);
-            char numOnly[16];
-            if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
-                drawSmgDigits(numOnly, fpsX + 22.0f * fs, fpsY + 21.0f * fs, 18.0f * fs, rgba(1, 1, 1, 1), 0)) {
-                drawText("FPS", fpsX + fpsW - 8.0f * fs, fpsY + 19.2f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
-            } else {
-                drawText(fpsTxt, fpsX + 22.0f * fs, fpsY + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
-            }
-            return;
-        }
-
-        // Multi-metric SMG translucent glass card
-        float cardR = std::min(fpsH * 0.35f, 11.0f * fs);
-        drawRoundRect(fpsX, fpsY, fpsX + fpsW, fpsY + fpsH, cardR, rgba(0.30f, 0.72f, 0.96f, 0.80f));
-        float inset = 1.2f * std::max(0.8f, fs);
-        drawRoundRect(fpsX + inset, fpsY + inset, fpsX + fpsW - inset, fpsY + fpsH - inset,
-                      std::max(1.0f, cardR - inset), rgba(0.03f, 0.11f, 0.20f, 0.86f));
-        // Subtle glossy top highlight
-        drawRoundRect(fpsX + inset + 2.0f * fs, fpsY + inset + 1.0f * fs,
-                      fpsX + fpsW - inset - 2.0f * fs, fpsY + inset + 4.5f * fs,
-                      2.0f * fs, rgba(0.70f, 0.90f, 1.0f, 0.11f));
-
+        float dummyBase = 0.0f;
+        MonitorLayout ml = calcMonitorLayout(mSettings, fs, baseDpi, fpsScale, dummyBase);
         mobile_perf::PerfStats ps = mobile_perf::getStats();
         bool useF = mSettings.fpsTempFahrenheit;
         auto toUnit = [&](float c) { return useF ? (c * 1.8f + 32.0f) : c; };
         const char* uLbl = useF ? "F" : "C";
 
-        auto usageColor = [](float pct) -> Color {
-            if (pct < 0.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
-            if (pct >= 85.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
-            if (pct >= 65.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
-            return rgba(0.76f, 0.94f, 1.0f, 1.0f);
-        };
-        auto chipTempColor = [](float c) -> Color {
-            if (c < -100.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
-            if (c >= 85.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
-            if (c >= 70.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
-            return rgba(0.38f, 0.92f, 0.62f, 1.0f);
-        };
-        auto battTempColor = [](float c) -> Color {
-            if (c < -100.0f) return rgba(0.62f, 0.72f, 0.82f, 0.85f);
-            if (c >= 43.0f) return rgba(0.98f, 0.42f, 0.40f, 1.0f);
-            if (c >= 38.0f) return rgba(0.99f, 0.78f, 0.22f, 1.0f);
-            return rgba(0.38f, 0.92f, 0.62f, 1.0f);
-        };
-
-        float padL = 9.0f * fs;
-        float padR = 9.0f * fs;
-        float curY = fpsY + 5.0f * fs;
-        float labelTs = 0.28f * fs;
-        float valTs = 0.31f * fs;
-        Color lblCol = rgba(0.64f, 0.84f, 0.98f, 0.92f);
-
-        if (wantFps) {
-            float rowMid = curY + 11.5f * fs;
-            drawCircle(fpsX + padL + 3.5f * fs, rowMid, 3.8f * fs, dotCol);
-            char numOnly[16];
-            if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
-                drawSmgDigits(numOnly, fpsX + padL + 12.0f * fs, curY + 19.5f * fs, 16.5f * fs, rgba(1, 1, 1, 1), 0)) {
-                drawText("FPS", fpsX + fpsW - padR, curY + 17.5f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
-            } else {
-                char fpsTxt[32];
-                if (mDisplayedFps >= 0) snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
-                else snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
-                drawText(fpsTxt, fpsX + padL + 12.0f * fs, curY + 17.5f * fs, 0.33f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+        auto drawGlossyPillShell = [&](float px, float py, float pw, float ph, const Color& rimCol) {
+            float pillR = ph * 0.5f;
+            if (!drawSmgCapsule(px, py, px + pw, py + ph, smg_ui::TEX_BTN_C,
+                                rimCol, rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
+                drawRoundRect(px, py, px + pw, py + ph, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
+                float inset = 1.2f * baseDpi;
+                drawRoundRect(px + inset, py + inset, px + pw - inset, py + ph - inset,
+                              std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
             }
-            curY += 24.0f * fs;
-            if (wantCpu || wantGpu || wantBatt) {
-                drawLine(fpsX + padL, curY - 1.5f * fs, fpsX + fpsW - padR, curY - 1.5f * fs, 1.0f * std::max(0.7f, fs), rgba(0.45f, 0.78f, 0.98f, 0.28f));
+        };
+
+        auto measureUiLocal = [&](const char* str, float ts) -> float {
+            const ui_font::Face& face = ui_font::kFaces[0];
+            float adv = 0.0f;
+            for (const char* p = str; *p; p++) {
+                char ch = *p;
+                if (ch >= 32 && ch < 127) adv += (face.glyphs[ch - 32].advance * 0.25f) * ts;
+            }
+            return adv;
+        };
+
+        // Draws bold outlined SMG digits if valid (>= 0), otherwise crisp "--", returns advance width.
+        auto drawPillNum = [&](const char* numStr, float x, float baseline, float digH, float fallbackTs, const Color& col) -> float {
+            bool allDigits = (numStr && numStr[0]);
+            for (const char* p = numStr; allDigits && *p; p++) {
+                if (*p < '0' || *p > '9') allDigits = false;
+            }
+            if (allDigits && hasSmgAssets && smg.hasFont(smg_ui::FONT_NUM)) {
+                drawSmgDigits(numStr, x, baseline, digH, col, 0);
+                return smg.font(smg_ui::FONT_NUM).measureText(numStr, digH);
+            }
+            drawText(numStr, x, baseline - 1.5f * fs, fallbackTs, col, 0);
+            return measureUiLocal(numStr, fallbackTs);
+        };
+
+        auto usageDotCol = [](float pct) -> Color {
+            if (pct < 0.0f) return rgba(0.45f, 0.65f, 0.85f, 0.85f);
+            if (pct >= 85.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
+            if (pct >= 65.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
+            return rgba(0.32f, 0.82f, 1.0f, 1.0f);
+        };
+        auto chipTempCol = [](float c) -> Color {
+            if (c < -100.0f) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
+            if (c >= 85.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
+            if (c >= 70.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
+            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+        };
+        auto battTempCol = [](float c) -> Color {
+            if (c < -100.0f) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
+            if (c >= 43.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
+            if (c >= 38.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
+            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+        };
+        auto battPctCol = [](int pct, bool charging) -> Color {
+            if (charging) return rgba(0.36f, 0.96f, 0.64f, 1.0f);
+            if (pct < 0) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
+            if (pct <= 15) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
+            if (pct <= 30) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
+            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+        };
+
+        const Color defaultRim = rgba(0.32f, 0.72f, 0.96f, 0.85f);
+        const Color lblCol = rgba(0.76f, 0.90f, 1.0f, 0.94f);
+        const Color unitCol = rgba(0.84f, 0.93f, 1.0f, 0.95f);
+        const Color whiteCol = rgba(1.0f, 1.0f, 1.0f, 1.0f);
+        float digH = 16.5f * fs;
+        float unitTs = 0.25f * fs;
+        float lblTs = 0.24f * fs;
+        float fbNumTs = 0.31f * fs;
+
+        auto severity = [](float pct, float tempC, bool isBatt) -> int {
+            int s = 0;
+            if (pct >= 85.0f) s = std::max(s, 2);
+            else if (pct >= 65.0f) s = std::max(s, 1);
+            if (tempC > -100.0f) {
+                float warn = isBatt ? 38.0f : 70.0f;
+                float hot  = isBatt ? 43.0f : 85.0f;
+                if (tempC >= hot) s = std::max(s, 2);
+                else if (tempC >= warn) s = std::max(s, 1);
+            }
+            return s;
+        };
+
+        for (int i = 0; i < ml.count; i++) {
+            const auto& p = ml.pills[i];
+            float px = fpsX + p.x;
+            float py = fpsY + p.y;
+            float pw = p.w;
+            float ph = p.h;
+            float midY = py + ph * 0.5f;
+            float numBase = py + 20.8f * fs;
+            float txtBase = py + 18.6f * fs;
+
+            if (p.kind == MonitorLayout::PILL_FPS) {
+                Color dotCol = rgba(0.45f, 0.65f, 0.85f, 0.90f);
+                if (mDisplayedFps >= 55) dotCol = rgba(0.290f, 0.871f, 0.502f, 1.0f);
+                else if (mDisplayedFps >= 35) dotCol = rgba(0.984f, 0.749f, 0.141f, 1.0f);
+                else if (mDisplayedFps >= 0) dotCol = rgba(0.960f, 0.360f, 0.360f, 1.0f);
+
+                drawGlossyPillShell(px, py, pw, ph, defaultRim);
+                drawCircle(px + 12.0f * fs, midY, 4.0f * fs, dotCol);
+                char numOnly[16];
+                if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
+                    drawSmgDigits(numOnly, px + 22.0f * fs, py + 21.0f * fs, 18.0f * fs, whiteCol, 0)) {
+                    drawText("FPS", px + pw - 8.5f * fs, py + 19.2f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
+                } else {
+                    char fpsTxt[32];
+                    if (mDisplayedFps >= 0) snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
+                    else snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
+                    drawText(fpsTxt, px + 22.0f * fs, py + 19.2f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+                }
+            } else if (p.kind == MonitorLayout::PILL_CPU || p.kind == MonitorLayout::PILL_GPU) {
+                bool isCpu = (p.kind == MonitorLayout::PILL_CPU);
+                const char* tag = isCpu ? "CPU" : "GPU";
+                bool hasUse = isCpu ? mSettings.fpsShowCpuUsage : mSettings.fpsShowGpuUsage;
+                bool hasTemp = isCpu ? mSettings.fpsShowCpuTemp : mSettings.fpsShowGpuTemp;
+                float useVal = isCpu ? ps.cpuUsage : ps.gpuUsage;
+                float tempC = isCpu ? ps.cpuTempC : ps.gpuTempC;
+
+                int sev = severity(hasUse ? useVal : -1.0f, hasTemp ? tempC : -1000.0f, false);
+                Color dotCol = (sev == 2) ? rgba(0.960f, 0.360f, 0.360f, 1.0f)
+                             : (sev == 1) ? rgba(0.984f, 0.749f, 0.141f, 1.0f)
+                             : (hasUse ? usageDotCol(useVal) : chipTempCol(tempC));
+                Color rimCol = (sev == 2) ? rgba(0.96f, 0.42f, 0.40f, 0.90f)
+                             : (sev == 1) ? rgba(0.98f, 0.78f, 0.28f, 0.88f)
+                             : defaultRim;
+
+                drawGlossyPillShell(px, py, pw, ph, rimCol);
+                drawCircle(px + 12.0f * fs, midY, 3.8f * fs, dotCol);
+                float cx = px + 21.0f * fs;
+                drawText(tag, cx, txtBase, lblTs, lblCol, 0);
+                cx += measureUiLocal(tag, lblTs) + 5.5f * fs;
+
+                if (hasUse) {
+                    char uNum[16];
+                    if (useVal >= 0.0f) snprintf(uNum, sizeof(uNum), "%d", (int)lroundf(useVal));
+                    else snprintf(uNum, sizeof(uNum), "--");
+                    cx += drawPillNum(uNum, cx, numBase, digH, fbNumTs, whiteCol) + 1.0f * fs;
+                    drawText("%", cx, txtBase, unitTs, unitCol, 0);
+                    cx += measureUiLocal("%", unitTs);
+                }
+                if (hasUse && hasTemp) {
+                    drawCircle(cx + 4.5f * fs, midY, 1.4f * fs, rgba(0.75f, 0.88f, 1.0f, 0.55f));
+                    cx += 9.0f * fs;
+                }
+                if (hasTemp) {
+                    char tNum[16];
+                    if (tempC > -100.0f) snprintf(tNum, sizeof(tNum), "%d", (int)lroundf(toUnit(tempC)));
+                    else snprintf(tNum, sizeof(tNum), "--");
+                    Color tCol = (tempC >= 70.0f) ? chipTempCol(tempC) : whiteCol;
+                    cx += drawPillNum(tNum, cx, numBase, digH, fbNumTs, tCol) + 1.0f * fs;
+                    drawText(uLbl, cx, txtBase, unitTs, unitCol, 0);
+                }
+            } else if (p.kind == MonitorLayout::PILL_BAT) {
+                bool hasPct = mSettings.fpsShowBattPct;
+                bool hasTemp = mSettings.fpsShowBattTemp;
+                Color pctCol = battPctCol(ps.batteryPct, ps.batteryCharging);
+                Color tempCol = battTempCol(ps.batteryTempC);
+                int sev = severity(-1.0f, hasTemp ? ps.batteryTempC : -1000.0f, true);
+                if (hasPct && ps.batteryPct >= 0 && ps.batteryPct <= 15 && !ps.batteryCharging) sev = 2;
+                else if (hasPct && ps.batteryPct >= 0 && ps.batteryPct <= 30 && !ps.batteryCharging) sev = std::max(sev, 1);
+
+                Color rimCol = (sev == 2) ? rgba(0.96f, 0.42f, 0.40f, 0.90f)
+                             : (sev == 1) ? rgba(0.98f, 0.78f, 0.28f, 0.88f)
+                             : (ps.batteryCharging ? rgba(0.36f, 0.95f, 0.65f, 0.90f) : defaultRim);
+
+                drawGlossyPillShell(px, py, pw, ph, rimCol);
+
+                // Glossy procedural battery icon matching SMG pill palette
+                float bx = px + 10.5f * fs;
+                float bw = 14.5f * fs;
+                float bh = 9.0f * fs;
+                float by = midY - bh * 0.5f;
+                drawRoundRect(bx, by, bx + bw, by + bh, 2.0f * fs, rgba(0.86f, 0.94f, 1.0f, 0.92f));
+                float bi = 1.15f * std::max(0.75f, fs);
+                drawRoundRect(bx + bi, by + bi, bx + bw - bi, by + bh - bi, 1.2f * fs, rgba(0.03f, 0.12f, 0.22f, 0.94f));
+                // Positive terminal nub
+                drawRoundRect(bx + bw + 0.5f * fs, midY - 2.1f * fs, bx + bw + 2.2f * fs, midY + 2.1f * fs,
+                              0.8f * fs, rgba(0.86f, 0.94f, 1.0f, 0.90f));
+                // Fill bar
+                float frac = (ps.batteryPct >= 0) ? std::max(0.08f, std::min(1.0f, ps.batteryPct / 100.0f)) : 0.0f;
+                if (frac > 0.0f) {
+                    float fPad = bi + 0.8f * fs;
+                    float fMaxW = std::max(1.0f, bw - 2.0f * fPad);
+                    drawRoundRect(bx + fPad, by + fPad, bx + fPad + fMaxW * frac, by + bh - fPad,
+                                  0.8f * fs, pctCol);
+                }
+
+                float cx = bx + bw + 6.5f * fs;
+                if (hasPct) {
+                    char pNum[16];
+                    if (ps.batteryPct >= 0) snprintf(pNum, sizeof(pNum), "%d", ps.batteryPct);
+                    else snprintf(pNum, sizeof(pNum), "--");
+                    Color nCol = (ps.batteryPct >= 0 && ps.batteryPct <= 15 && !ps.batteryCharging) ? pctCol : whiteCol;
+                    cx += drawPillNum(pNum, cx, numBase, digH, fbNumTs, nCol) + 1.0f * fs;
+                    drawText("%", cx, txtBase, unitTs, unitCol, 0);
+                    cx += measureUiLocal("%", unitTs);
+                }
+                if (hasPct && hasTemp) {
+                    drawCircle(cx + 4.5f * fs, midY, 1.4f * fs, rgba(0.75f, 0.88f, 1.0f, 0.55f));
+                    cx += 9.0f * fs;
+                }
+                if (hasTemp) {
+                    char tNum[16];
+                    if (ps.batteryTempC > -100.0f) snprintf(tNum, sizeof(tNum), "%d", (int)lroundf(toUnit(ps.batteryTempC)));
+                    else snprintf(tNum, sizeof(tNum), "--");
+                    Color tCol = (ps.batteryTempC >= 38.0f) ? tempCol : whiteCol;
+                    cx += drawPillNum(tNum, cx, numBase, digH, fbNumTs, tCol) + 1.0f * fs;
+                    drawText(uLbl, cx, txtBase, unitTs, unitCol, 0);
+                }
             }
         }
-
-        auto drawMetricRow = [&](const char* label, bool hasUse, float useVal, bool hasTemp, float tempC, bool isBatt) {
-            float baseLine = curY + 15.0f * fs;
-            drawText(label, fpsX + padL, baseLine, labelTs, lblCol, 0);
-            float rightX = fpsX + fpsW - padR;
-            if (hasTemp) {
-                char tBuf[20];
-                if (tempC > -100.0f) {
-                    if (isBatt) snprintf(tBuf, sizeof(tBuf), "%.1f%s", toUnit(tempC), uLbl);
-                    else snprintf(tBuf, sizeof(tBuf), "%d%s", (int)lroundf(toUnit(tempC)), uLbl);
-                } else {
-                    snprintf(tBuf, sizeof(tBuf), "--%s", uLbl);
-                }
-                Color tc = isBatt ? battTempColor(tempC) : chipTempColor(tempC);
-                drawText(tBuf, rightX, baseLine, valTs, tc, 2);
-                if (hasUse) {
-                    // Place usage cleanly to the left of the temperature readout
-                    float tAdv = 0.0f;
-                    const ui_font::Face& face = ui_font::kFaces[0];
-                    const char* refT = useF ? "199F" : "99C";
-                    for (const char* p = refT; *p; p++) tAdv += (face.glyphs[*p - 32].advance * 0.25f) * valTs;
-                    char uBuf[16];
-                    if (useVal >= 0.0f) snprintf(uBuf, sizeof(uBuf), "%d%%", (int)lroundf(useVal));
-                    else snprintf(uBuf, sizeof(uBuf), "--%%");
-                    drawText(uBuf, rightX - tAdv - 9.0f * fs, baseLine, valTs, usageColor(useVal), 2);
-                }
-            } else if (hasUse) {
-                char uBuf[16];
-                if (useVal >= 0.0f) snprintf(uBuf, sizeof(uBuf), "%d%%", (int)lroundf(useVal));
-                else snprintf(uBuf, sizeof(uBuf), "--%%");
-                drawText(uBuf, rightX, baseLine, valTs, usageColor(useVal), 2);
-            }
-            curY += 20.0f * fs;
-        };
-
-        if (wantCpu) drawMetricRow("CPU", mSettings.fpsShowCpuUsage, ps.cpuUsage, mSettings.fpsShowCpuTemp, ps.cpuTempC, false);
-        if (wantGpu) drawMetricRow("GPU", mSettings.fpsShowGpuUsage, ps.gpuUsage, mSettings.fpsShowGpuTemp, ps.gpuTempC, false);
-        if (wantBatt) drawMetricRow("BAT", false, -1.0f, true, ps.batteryTempC, true);
     };
 
     // -------------------------------------------------------------
@@ -5318,7 +5448,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowToggle(y + 4 * rowH, true, "Wii Remote Splash", "Show safety screen on startup", mSwAnimWiiStrap, HIT_TOGGLE_WII_STRAP);
 
                     bool anyTempOn = mSettings.fpsShowCpuTemp || mSettings.fpsShowGpuTemp || mSettings.fpsShowBattTemp;
-                    int fpsRows = mSettings.showFpsCounter ? (10 + (anyTempOn ? 1 : 0)) : 2;
+                    int fpsRows = mSettings.showFpsCounter ? (11 + (anyTempOn ? 1 : 0)) : 2;
                     float y2 = beginGroup("Frame Rate & Monitor", fpsRows * rowH);
                     int fpsCap = std::max(30, std::min(60, mSettings.fpsLimit));
                     char fVal[20];
@@ -5332,6 +5462,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                         drawRowToggle(y2 + rIdx++ * rowH, true, "GPU Usage", nullptr, mSwAnimFpsGpuUsage, HIT_TOGGLE_FPS_GPU_USAGE);
                         drawRowToggle(y2 + rIdx++ * rowH, true, "CPU Temp", nullptr, mSwAnimFpsCpuTemp, HIT_TOGGLE_FPS_CPU_TEMP);
                         drawRowToggle(y2 + rIdx++ * rowH, true, "GPU Temp", nullptr, mSwAnimFpsGpuTemp, HIT_TOGGLE_FPS_GPU_TEMP);
+                        drawRowToggle(y2 + rIdx++ * rowH, true, "Battery %", nullptr, mSwAnimFpsBattPct, HIT_TOGGLE_FPS_BATT_PCT);
                         drawRowToggle(y2 + rIdx++ * rowH, true, "Battery Temp", nullptr, mSwAnimFpsBattTemp, HIT_TOGGLE_FPS_BATT_TEMP);
                         if (anyTempOn) {
                             static const char* kTempUnits[2] = { "C", "F" };
