@@ -3297,10 +3297,6 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             }
             pad.stickX = std::max(-1.0f, std::min(1.0f, pad.stickX));
             pad.stickY = std::max(-1.0f, std::min(1.0f, pad.stickY));
-            if (passthrough && (mPointerFingerId == pid || mPointerFingerId < 0)) {
-                mPointerFingerId = pid;
-                updateGameplayPointer(px, py);
-            }
         } else {
             // Button hit testing: when Pointer Passthrough is ON, only direct presses inside
             // exact visual button circles count (no gap padding), and an active pointer-drag
