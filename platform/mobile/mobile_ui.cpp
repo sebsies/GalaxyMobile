@@ -146,6 +146,7 @@ enum UiHitKind {
     HIT_SEG_RIGHT_STICK_MODE,
     HIT_SEG_TILT_MODE,
     HIT_TOGGLE_POINTER_PASSTHROUGH,
+    HIT_STEP_HUD_SPREAD,
     HIT_SLIDER_SENSITIVITY,
     HIT_SEG_ASPECT_MODE,
     HIT_TOGGLE_CAMERA_CUTOUT,
@@ -797,6 +798,17 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "stick_offset_y")) stickOffsetY = val;
             else if (!strcmp(key, "button_offset_x")) buttonOffsetX = val;
             else if (!strcmp(key, "button_offset_y")) buttonOffsetY = val;
+            else if (!strcmp(key, "btn_a_offset_x")) btnAOffsetX = val;
+            else if (!strcmp(key, "btn_a_offset_y")) btnAOffsetY = val;
+            else if (!strcmp(key, "btn_b_offset_x")) btnBOffsetX = val;
+            else if (!strcmp(key, "btn_b_offset_y")) btnBOffsetY = val;
+            else if (!strcmp(key, "btn_spin_offset_x")) btnSpinOffsetX = val;
+            else if (!strcmp(key, "btn_spin_offset_y")) btnSpinOffsetY = val;
+            else if (!strcmp(key, "btn_z_offset_x")) btnZOffsetX = val;
+            else if (!strcmp(key, "btn_z_offset_y")) btnZOffsetY = val;
+            else if (!strcmp(key, "btn_plus_offset_x")) btnPlusOffsetX = val;
+            else if (!strcmp(key, "btn_plus_offset_y")) btnPlusOffsetY = val;
+            else if (!strcmp(key, "hud_spread")) hudSpread = std::max(0.65f, std::min(1.35f, val));
             else if (!strcmp(key, "show_dpad")) showDpad = (val > 0.5f);
             else if (!strcmp(key, "dpad_on_right")) dpadOnRight = (val > 0.5f);
             else if (!strcmp(key, "dpad_offset_x")) dpadOffsetX = val;
@@ -876,6 +888,17 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "stick_offset_y=%.1f\n", stickOffsetY);
     fprintf(f, "button_offset_x=%.1f\n", buttonOffsetX);
     fprintf(f, "button_offset_y=%.1f\n", buttonOffsetY);
+    fprintf(f, "btn_a_offset_x=%.1f\n", btnAOffsetX);
+    fprintf(f, "btn_a_offset_y=%.1f\n", btnAOffsetY);
+    fprintf(f, "btn_b_offset_x=%.1f\n", btnBOffsetX);
+    fprintf(f, "btn_b_offset_y=%.1f\n", btnBOffsetY);
+    fprintf(f, "btn_spin_offset_x=%.1f\n", btnSpinOffsetX);
+    fprintf(f, "btn_spin_offset_y=%.1f\n", btnSpinOffsetY);
+    fprintf(f, "btn_z_offset_x=%.1f\n", btnZOffsetX);
+    fprintf(f, "btn_z_offset_y=%.1f\n", btnZOffsetY);
+    fprintf(f, "btn_plus_offset_x=%.1f\n", btnPlusOffsetX);
+    fprintf(f, "btn_plus_offset_y=%.1f\n", btnPlusOffsetY);
+    fprintf(f, "hud_spread=%.2f\n", hudSpread);
     fprintf(f, "show_dpad=%d\n", showDpad ? 1 : 0);
     fprintf(f, "dpad_on_right=%d\n", dpadOnRight ? 1 : 0);
     fprintf(f, "dpad_offset_x=%.1f\n", dpadOffsetX);
@@ -1347,6 +1370,46 @@ void UIOverlay::setLoadingState(bool loading) {
 }
 
 namespace {
+struct ControlCoords {
+    float stickX, stickY, stickBaseR, stickMaxR;
+    float aX, aY, aR;
+    float bX, bY, bR;
+    float spinX, spinY, spinR;
+    float zX, zY, zR;
+    float plusX, plusY, plusR;
+    float dpadX, dpadY, dpadHitR;
+};
+static ControlCoords calcControlCoords(const Settings& s, float w, float h, float scale, float baseDpi) {
+    ControlCoords c{};
+    float cutoutInset = s.showCameraCutout ? 0.0f : (42.0f * baseDpi);
+    float btnBaseX = w - 160.0f * scale - cutoutInset + s.buttonOffsetX;
+    float btnBaseY = h - 160.0f * scale + s.buttonOffsetY;
+    c.stickX = 175.0f * scale + cutoutInset + s.stickOffsetX;
+    c.stickY = h - 175.0f * scale + s.stickOffsetY;
+    c.stickBaseR = 95.0f * scale;
+    c.stickMaxR = 100.0f * scale;
+    c.aX = btnBaseX + s.btnAOffsetX;
+    c.aY = btnBaseY + s.btnAOffsetY;
+    c.aR = 54.0f * scale;
+    c.bX = btnBaseX - 120.0f * scale + s.btnBOffsetX;
+    c.bY = btnBaseY + 25.0f * scale + s.btnBOffsetY;
+    c.bR = 45.0f * scale;
+    c.spinX = btnBaseX + 35.0f * scale + s.btnSpinOffsetX;
+    c.spinY = btnBaseY - 130.0f * scale + s.btnSpinOffsetY;
+    c.spinR = 48.0f * scale;
+    c.zX = btnBaseX - 90.0f * scale + s.btnZOffsetX;
+    c.zY = btnBaseY - 105.0f * scale + s.btnZOffsetY;
+    c.zR = 44.0f * scale;
+    c.plusX = w - 70.0f * scale - cutoutInset + s.btnPlusOffsetX;
+    c.plusY = 70.0f * scale + s.btnPlusOffsetY;
+    c.plusR = 34.0f * scale;
+    float baseDpadX = s.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
+    float baseDpadY = s.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
+    c.dpadX = baseDpadX + s.dpadOffsetX;
+    c.dpadY = baseDpadY + s.dpadOffsetY;
+    c.dpadHitR = 86.0f * scale;
+    return c;
+}
 struct MonitorLayout {
     enum Kind { PILL_FPS = 0, PILL_CPU, PILL_GPU, PILL_BAT };
     struct Pill {
@@ -1609,6 +1672,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
 
     auto resetLiveTouchState = [&]() {
         mStickPointerId = -1;
+        mPointerFingerId = -1;
         mStickKnobX = mStickBaseX;
         mStickKnobY = mStickBaseY;
         pad.stickX = 0.0f;
@@ -1739,56 +1803,36 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             }
 
             if (mSettings.showControls && mDraggingCluster == 0) {
-                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
-                float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
-                float curDpadX = baseDpadX + mSettings.dpadOffsetX;
-                float curDpadY = baseDpadY + mSettings.dpadOffsetY;
-
-                float curStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
-                float curStickY = h - 175.0f * scale + mSettings.stickOffsetY;
-
-                float btnClusterX = (w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX) - 52.0f * scale;
-                float btnClusterY = (h - 160.0f * scale + mSettings.buttonOffsetY) - 52.0f * scale;
-
-                float dDpad2 = (px - curDpadX) * (px - curDpadX) + (py - curDpadY) * (py - curDpadY);
-                float dStick2 = (px - curStickX) * (px - curStickX) + (py - curStickY) * (py - curStickY);
-                float dBtn2 = (px - btnClusterX) * (px - btnClusterX) + (py - btnClusterY) * (py - btnClusterY);
-
-                if (mSettings.showDpad && dDpad2 <= (86.0f * scale) * (86.0f * scale)) {
-                    mDraggingCluster = 3; // D-Pad
+                ControlCoords cc = calcControlCoords(mSettings, w, h, scale, baseDpi);
+                struct DragTarget { int id; float cx, cy, hr; float* ox; float* oy; };
+                DragTarget targets[7] = {
+                    { 12, cc.plusX, cc.plusY, cc.plusR * 1.45f, &mSettings.btnPlusOffsetX, &mSettings.btnPlusOffsetY },
+                    {  8, cc.aX,    cc.aY,    cc.aR * 1.25f,    &mSettings.btnAOffsetX,    &mSettings.btnAOffsetY    },
+                    {  9, cc.bX,    cc.bY,    cc.bR * 1.25f,    &mSettings.btnBOffsetX,    &mSettings.btnBOffsetY    },
+                    { 10, cc.spinX, cc.spinY, cc.spinR * 1.25f, &mSettings.btnSpinOffsetX, &mSettings.btnSpinOffsetY },
+                    { 11, cc.zX,    cc.zY,    cc.zR * 1.25f,    &mSettings.btnZOffsetX,    &mSettings.btnZOffsetY    },
+                    {  3, cc.dpadX, cc.dpadY, 80.0f * scale,    &mSettings.dpadOffsetX,    &mSettings.dpadOffsetY    },
+                    {  1, cc.stickX, cc.stickY, 120.0f * scale, &mSettings.stickOffsetX,   &mSettings.stickOffsetY   },
+                };
+                int bestIdx = -1;
+                float bestD2 = 1e30f;
+                for (int ti = 0; ti < 7; ti++) {
+                    if (targets[ti].id == 3 && !mSettings.showDpad) continue;
+                    float dx = px - targets[ti].cx;
+                    float dy = py - targets[ti].cy;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 <= targets[ti].hr * targets[ti].hr && d2 < bestD2) {
+                        bestD2 = d2;
+                        bestIdx = ti;
+                    }
+                }
+                if (bestIdx >= 0) {
+                    mDraggingCluster = targets[bestIdx].id;
                     mDragPointerId = pid;
                     mDragStartX = px;
                     mDragStartY = py;
-                    mInitialDpadOfsX = mSettings.dpadOffsetX;
-                    mInitialDpadOfsY = mSettings.dpadOffsetY;
-                } else if (dStick2 <= (132.0f * scale) * (132.0f * scale)) {
-                    mDraggingCluster = 1; // stick
-                    mDragPointerId = pid;
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialStickOfsX = mSettings.stickOffsetX;
-                    mInitialStickOfsY = mSettings.stickOffsetY;
-                } else if (dBtn2 <= (175.0f * scale) * (175.0f * scale)) {
-                    mDraggingCluster = 2; // button cluster
-                    mDragPointerId = pid;
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialBtnOfsX = mSettings.buttonOffsetX;
-                    mInitialBtnOfsY = mSettings.buttonOffsetY;
-                } else if (px < w * 0.40f) {
-                    mDraggingCluster = 1;
-                    mDragPointerId = pid;
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialStickOfsX = mSettings.stickOffsetX;
-                    mInitialStickOfsY = mSettings.stickOffsetY;
-                } else {
-                    mDraggingCluster = 2;
-                    mDragPointerId = pid;
-                    mDragStartX = px;
-                    mDragStartY = py;
-                    mInitialBtnOfsX = mSettings.buttonOffsetX;
-                    mInitialBtnOfsY = mSettings.buttonOffsetY;
+                    mInitialBtnOfsX = *targets[bestIdx].ox;
+                    mInitialBtnOfsY = *targets[bestIdx].oy;
                 }
             }
             mDirty = true;
@@ -1799,14 +1843,29 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             float px = getTouchX((size_t)pIdx);
             float py = AMotionEvent_getY(event, (size_t)pIdx);
             if (mDraggingCluster == 1) {
-                mSettings.stickOffsetX = mInitialStickOfsX + (px - mDragStartX);
-                mSettings.stickOffsetY = mInitialStickOfsY + (py - mDragStartY);
+                mSettings.stickOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.stickOffsetY = mInitialBtnOfsY + (py - mDragStartY);
             } else if (mDraggingCluster == 2) {
                 mSettings.buttonOffsetX = mInitialBtnOfsX + (px - mDragStartX);
                 mSettings.buttonOffsetY = mInitialBtnOfsY + (py - mDragStartY);
             } else if (mDraggingCluster == 3) {
-                mSettings.dpadOffsetX = mInitialDpadOfsX + (px - mDragStartX);
-                mSettings.dpadOffsetY = mInitialDpadOfsY + (py - mDragStartY);
+                mSettings.dpadOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.dpadOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 8) {
+                mSettings.btnAOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.btnAOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 9) {
+                mSettings.btnBOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.btnBOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 10) {
+                mSettings.btnSpinOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.btnSpinOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 11) {
+                mSettings.btnZOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.btnZOffsetY = mInitialBtnOfsY + (py - mDragStartY);
+            } else if (mDraggingCluster == 12) {
+                mSettings.btnPlusOffsetX = mInitialBtnOfsX + (px - mDragStartX);
+                mSettings.btnPlusOffsetY = mInitialBtnOfsY + (py - mDragStartY);
             } else if (mDraggingCluster == 4) {
                 float fpsInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
                 float baseX = 70.0f * baseDpi + fpsInset;
@@ -1853,6 +1912,16 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     mSettings.stickOffsetY = 0.0f;
                     mSettings.buttonOffsetX = 0.0f;
                     mSettings.buttonOffsetY = 0.0f;
+                    mSettings.btnAOffsetX = 0.0f;
+                    mSettings.btnAOffsetY = 0.0f;
+                    mSettings.btnBOffsetX = 0.0f;
+                    mSettings.btnBOffsetY = 0.0f;
+                    mSettings.btnSpinOffsetX = 0.0f;
+                    mSettings.btnSpinOffsetY = 0.0f;
+                    mSettings.btnZOffsetX = 0.0f;
+                    mSettings.btnZOffsetY = 0.0f;
+                    mSettings.btnPlusOffsetX = 0.0f;
+                    mSettings.btnPlusOffsetY = 0.0f;
                     mSettings.dpadOffsetX = 0.0f;
                     mSettings.dpadOffsetY = 0.0f;
                     mSettings.fpsOffsetX = 0.0f;
@@ -1861,7 +1930,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     if (!mSavePath.empty()) mSettings.save(mSavePath);
                     port_play_ui_se(PORT_UI_SE_CANCEL);
                     mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
-                } else if (cluster >= 1 && cluster <= 5) {
+                } else if ((cluster >= 1 && cluster <= 5) || (cluster >= 8 && cluster <= 12)) {
                     if (!mSavePath.empty()) mSettings.save(mSavePath);
                 }
             }
@@ -2272,9 +2341,31 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 mSettings.stickOffsetY = 0.0f;
                 mSettings.buttonOffsetX = 0.0f;
                 mSettings.buttonOffsetY = 0.0f;
+                mSettings.btnAOffsetX = 0.0f;
+                mSettings.btnAOffsetY = 0.0f;
+                mSettings.btnBOffsetX = 0.0f;
+                mSettings.btnBOffsetY = 0.0f;
+                mSettings.btnSpinOffsetX = 0.0f;
+                mSettings.btnSpinOffsetY = 0.0f;
+                mSettings.btnZOffsetX = 0.0f;
+                mSettings.btnZOffsetY = 0.0f;
+                mSettings.btnPlusOffsetX = 0.0f;
+                mSettings.btnPlusOffsetY = 0.0f;
                 mSettings.dpadOffsetX = 0.0f;
                 mSettings.dpadOffsetY = 0.0f;
                 port_play_ui_se(PORT_UI_SE_CANCEL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_STEP_HUD_SPREAD:
+                if (hb.arg0 < 0) {
+                    mSettings.hudSpread = std::max(0.65f, mSettings.hudSpread - 0.05f);
+                } else if (hb.arg0 > 0) {
+                    mSettings.hudSpread = std::min(1.35f, mSettings.hudSpread + 0.05f);
+                } else {
+                    mSettings.hudSpread = 1.0f;
+                }
+                port_play_ui_se(PORT_UI_SE_TICK);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
                 break;
@@ -3049,38 +3140,22 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     mBtnDpadUp = false;
     mBtnDpadDown = false;
 
-    // Button layout positions (must match render() cutoutInset = 42.0f * baseDpi exactly!)
-    float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
-    float btnBaseX = w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX;
-    float btnBaseY = h - 160.0f * scale + mSettings.buttonOffsetY;
-
-    // A (Jump) - Primary action
-    float aX = btnBaseX, aY = btnBaseY, aR = 54.0f * scale;
-    // B (Shoot Star Bit) - Lower left of A
-    float bX = btnBaseX - 120.0f * scale, bY = btnBaseY + 25.0f * scale, bR = 45.0f * scale;
-    // SPIN - Top right of A
-    float spinX = btnBaseX + 35.0f * scale, spinY = btnBaseY - 130.0f * scale, spinR = 48.0f * scale;
-    // Z (Crouch) - Top left of A
-    float zX = btnBaseX - 90.0f * scale, zY = btnBaseY - 105.0f * scale, zR = 44.0f * scale;
-    // Plus (+) - Top right
-    float plusX = w - 70.0f * scale - cutoutInset, plusY = 70.0f * scale, plusR = 34.0f * scale;
-
-    // Camera D-Pad position
-    float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
-    float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
-    float dpadX = baseDpadX + mSettings.dpadOffsetX;
-    float dpadY = baseDpadY + mSettings.dpadOffsetY;
-    float dpadTotalR = 86.0f * scale; // Forgiving ~1.48x of visual dialR (58 * scale)
-
-    // Stick default position - Bottom left thumb area
-    float defaultStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
-    float defaultStickY = h - 175.0f * scale + mSettings.stickOffsetY;
-    float stickBaseR = 95.0f * scale;
-    float stickMaxR = 100.0f * scale;
+    // Shared control coordinates (individual button offsets + cutoutInset)
+    ControlCoords cc = calcControlCoords(mSettings, w, h, scale, baseDpi);
+    float aX = cc.aX, aY = cc.aY, aR = cc.aR;
+    float bX = cc.bX, bY = cc.bY, bR = cc.bR;
+    float spinX = cc.spinX, spinY = cc.spinY, spinR = cc.spinR;
+    float zX = cc.zX, zY = cc.zY, zR = cc.zR;
+    float plusX = cc.plusX, plusY = cc.plusY, plusR = cc.plusR;
+    float dpadX = cc.dpadX, dpadY = cc.dpadY;
+    float dpadTotalR = mSettings.pointerPassthroughControls ? (58.0f * scale) : cc.dpadHitR;
+    float defaultStickX = cc.stickX, defaultStickY = cc.stickY;
+    float stickBaseR = cc.stickBaseR, stickMaxR = cc.stickMaxR;
 
     // Complete release: when all fingers are lifted or gesture canceled
     if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
         mStickPointerId = -1;
+        mPointerFingerId = -1;
         mStickKnobX = mStickBaseX;
         mStickKnobY = mStickBaseY;
         pad.stickX = 0.0f;
@@ -3100,6 +3175,9 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     // Single finger release during multi-touch
     if (action == AMOTION_EVENT_ACTION_POINTER_UP) {
         int32_t liftedPid = AMotionEvent_getPointerId(event, pointerIndex);
+        if (liftedPid == mPointerFingerId) {
+            mPointerFingerId = -1;
+        }
         if (liftedPid == mStickPointerId) {
             mStickPointerId = -1;
             mStickKnobX = mStickBaseX;
@@ -3111,11 +3189,14 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     }
 
     // 1. Virtual Stick Acquisition:
-    // Only captures fresh touches in the designated bottom-left thumb zone during active gameplay!
+    // Only captures fresh touches during active gameplay!
     PortGameHudInfo liveTouchHud{};
     port_game_get_hud_info(&liveTouchHud);
     bool controlsActive = mSettings.showControls && (liveTouchHud.inGame != 0) &&
                           !liveTouchHud.inMenuMode && !liveTouchHud.onTitleScreen && !liveTouchHud.pauseMenuSelecting;
+    bool passthrough = mSettings.pointerPassthroughControls;
+    float btnHitMult = passthrough ? 1.0f : 1.55f;
+    float plusHitMult = passthrough ? 1.0f : 1.85f;
     if (controlsActive && (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN)) {
         float px = getTouchX(pointerIndex);
         float py = AMotionEvent_getY(event, pointerIndex);
@@ -3127,15 +3208,19 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             return d2 <= hr * hr;
         };
         bool hitsDpad = mSettings.showDpad && inPad(px, py, dpadX, dpadY, dpadTotalR, 1.0f);
-        bool hitsAction = inPad(px, py, aX, aY, aR, 1.55f) ||
-                          inPad(px, py, bX, bY, bR, 1.55f) ||
-                          inPad(px, py, spinX, spinY, spinR, 1.55f) ||
-                          inPad(px, py, zX, zY, zR, 1.55f) ||
-                          inPad(px, py, plusX, plusY, plusR, 1.85f);
+        bool hitsAction = inPad(px, py, aX, aY, aR, btnHitMult) ||
+                          inPad(px, py, bX, bY, bR, btnHitMult) ||
+                          inPad(px, py, spinX, spinY, spinR, btnHitMult) ||
+                          inPad(px, py, zX, zY, zR, btnHitMult) ||
+                          inPad(px, py, plusX, plusY, plusR, plusHitMult);
 
         bool stickEligible = false;
-        if (!hitsDpad && !hitsAction) {
-            if (mSettings.dynamicStick) {
+        if (!hitsDpad && !hitsAction && pid != mPointerFingerId) {
+            if (passthrough) {
+                // Passthrough ON: only direct press on the joystick circle acquires the stick
+                float d2 = (px - defaultStickX) * (px - defaultStickX) + (py - defaultStickY) * (py - defaultStickY);
+                stickEligible = (d2 <= stickBaseR * stickBaseR);
+            } else if (mSettings.dynamicStick) {
                 // Strictly bottom-left quadrant: left 36% of screen AND bottom 50% of screen
                 stickEligible = (px <= w * 0.36f && py >= h * 0.50f);
             } else {
@@ -3147,7 +3232,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
 
         if (stickEligible && mStickPointerId < 0) {
             mStickPointerId = pid;
-            if (mSettings.dynamicStick) {
+            if (mSettings.dynamicStick && !passthrough) {
                 mStickBaseX = px;
                 mStickBaseY = py;
             } else {
@@ -3212,21 +3297,23 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             }
             pad.stickX = std::max(-1.0f, std::min(1.0f, pad.stickX));
             pad.stickY = std::max(-1.0f, std::min(1.0f, pad.stickY));
-            if (mSettings.pointerPassthroughControls) {
+            if (passthrough && (mPointerFingerId == pid || mPointerFingerId < 0)) {
+                mPointerFingerId = pid;
                 updateGameplayPointer(px, py);
             }
         } else {
-            // Button hit testing: generous outer hit zones (1.55x action buttons, 1.85x '+', ~1.48x D-pad).
-            // If a touch lands directly inside a visual button circle (d <= r) it always registers;
-            // if it lands in the forgiving padding between two buttons, the nearest button wins.
+            // Button hit testing: when Pointer Passthrough is ON, only direct presses inside
+            // exact visual button circles count (no gap padding), and an active pointer-drag
+            // finger glides right over buttons without pressing them.
             bool hitButton = false;
-            if (controlsActive) {
+            bool skipBtnsForPtrDrag = (passthrough && pid == mPointerFingerId);
+            if (controlsActive && !skipBtnsForPtrDrag) {
                 struct BtnSpec { float cx, cy, r, hitMult; uint32_t mask; bool* pressed; };
                 BtnSpec btns[4] = {
-                    { aX,    aY,    aR,    1.55f, 0x0800u, &mBtnAPressed    },
-                    { bX,    bY,    bR,    1.55f, 0x0400u, &mBtnBPressed    },
-                    { spinX, spinY, spinR, 1.55f, 0x0020u, &mBtnSpinPressed },
-                    { zX,    zY,    zR,    1.55f, 0x2000u, &mBtnZPressed    },
+                    { aX,    aY,    aR,    btnHitMult, 0x0800u, &mBtnAPressed    },
+                    { bX,    bY,    bR,    btnHitMult, 0x0400u, &mBtnBPressed    },
+                    { spinX, spinY, spinR, btnHitMult, 0x0020u, &mBtnSpinPressed },
+                    { zX,    zY,    zR,    btnHitMult, 0x2000u, &mBtnZPressed    },
                 };
                 bool anyDirect = false;
                 int bestPadIdx = -1;
@@ -3241,7 +3328,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                         *btns[bi].pressed = true;
                         hitButton = true;
                         anyDirect = true;
-                    } else if (d2 <= hr * hr && d2 < bestPadDist2) {
+                    } else if (!passthrough && d2 <= hr * hr && d2 < bestPadDist2) {
                         bestPadDist2 = d2;
                         bestPadIdx = bi;
                     }
@@ -3254,7 +3341,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
 
                 float pdx = px - plusX;
                 float pdy = py - plusY;
-                float plusHr = plusR * 1.85f;
+                float plusHr = plusR * plusHitMult;
                 if (pdx * pdx + pdy * pdy <= plusHr * plusHr) {
                     if (mDrawerAnim <= 0.02f && monotonicNowNs() >= mPauseGuardUntilNs) {
                         touchButtons |= 0x0010; // WPAD_BUTTON_PLUS
@@ -3289,10 +3376,14 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 }
             }
 
-            // Direct screen touch moves the in-game Star Pointer.
-            // When Pointer Passthrough is OFF, touches on buttons/stick stop the pointer and only press the control.
-            if (!hitButton || mSettings.pointerPassthroughControls) {
-                updateGameplayPointer(px, py);
+            // Sticky single-finger pointer tracking: once following one finger, never jump to another.
+            if (!hitButton || passthrough) {
+                if (mPointerFingerId == pid) {
+                    updateGameplayPointer(px, py);
+                } else if (mPointerFingerId < 0 && !hitButton) {
+                    mPointerFingerId = pid;
+                    updateGameplayPointer(px, py);
+                }
             }
         }
     }
@@ -4052,20 +4143,22 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             }
         };
 
+        ControlCoords rc = calcControlCoords(mSettings, w, h, scale, baseDpi);
+
         // Button A (Jump) - Iconic Wii Sky-Blue (#00A0FF)
-        drawGalaxyButton(btnBaseX, btnBaseY, 54.0f * scale, "A", 0x38C6FF, 0x0088F5, mBtnAPressed);
+        drawGalaxyButton(rc.aX, rc.aY, rc.aR, "A", 0x38C6FF, 0x0088F5, mBtnAPressed);
 
         // Button B (Star Bit Shoot) - Comet / Star-Bit Gold (#FBBF24)
-        drawGalaxyButton(btnBaseX - 120.0f * scale, btnBaseY + 25.0f * scale, 45.0f * scale, "B", 0xFFE066, 0xE59A00, mBtnBPressed, 3);
+        drawGalaxyButton(rc.bX, rc.bY, rc.bR, "B", 0xFFE066, 0xE59A00, mBtnBPressed, 3);
 
         // Button SPIN (Star Spin) - Luma Power-Star Yellow-Cyan (#FFD43B)
-        drawGalaxyButton(btnBaseX + 35.0f * scale, btnBaseY - 130.0f * scale, 48.0f * scale, "SPIN", 0xFFE680, 0x16B89A, mBtnSpinPressed, 1);
+        drawGalaxyButton(rc.spinX, rc.spinY, rc.spinR, "SPIN", 0xFFE680, 0x16B89A, mBtnSpinPressed, 1);
 
         // Button Z (Crouch / Ground Pound) - Nunchuk Twilight Violet-Blue (#818CF8)
-        drawGalaxyButton(btnBaseX - 90.0f * scale, btnBaseY - 105.0f * scale, 44.0f * scale, "Z", 0xA5B4FC, 0x5B5FEF, mBtnZPressed);
+        drawGalaxyButton(rc.zX, rc.zY, rc.zR, "Z", 0xA5B4FC, 0x5B5FEF, mBtnZPressed);
 
         // Button + (Pause) - Authentic Pearl-White Wii Remote '+' Button
-        drawGalaxyButton(w - 70.0f * scale - cutoutInset, 70.0f * scale, 34.0f * scale, "+", 0x00A0FF, 0x0090F0, mBtnPlusPressed, 2);
+        drawGalaxyButton(rc.plusX, rc.plusY, rc.plusR, "+", 0x00A0FF, 0x0090F0, mBtnPlusPressed, 2);
 
         // ---------------------------------------------------------
         // 3. Camera D-Pad - Classic Sculpted Wii Remote '+' Cross Pad
@@ -4982,32 +5075,31 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 drawText(label, cx, cy + 5.5f * uiScale, 0.34f * uiScale, rgba(0.18f, 0.24f, 0.32f, 1.0f), 1);
             };
 
-            // Stick cluster bounding outline
-            float defaultStickX = 175.0f * scale + cutoutInset + mSettings.stickOffsetX;
-            float defaultStickY = h - 175.0f * scale + mSettings.stickOffsetY;
+            // Individual draggable guides for Joystick, A, B, SPIN, Z, +, and Camera D-Pad
+            ControlCoords ec = calcControlCoords(mSettings, w, h, scale, baseDpi);
             bool stickSel = (mDraggingCluster == 1);
-            drawRing(defaultStickX, defaultStickY, 114.0f * scale, 0.955f,
+            drawRing(ec.stickX, ec.stickY, 114.0f * scale, 0.955f,
                      stickSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
-            drawDragTag(defaultStickX, defaultStickY - 128.0f * scale, "Joystick", stickSel);
+            drawDragTag(ec.stickX, ec.stickY - 128.0f * scale, "Joystick", stickSel);
 
-            // Button cluster bounding outline
-            float btnBaseX = w - 160.0f * scale - cutoutInset + mSettings.buttonOffsetX;
-            float btnBaseY = h - 160.0f * scale + mSettings.buttonOffsetY;
-            bool btnSel = (mDraggingCluster == 2);
-            drawRing(btnBaseX - 52.0f * scale, btnBaseY - 52.0f * scale, 158.0f * scale, 0.965f,
-                     btnSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
-            drawDragTag(btnBaseX - 52.0f * scale, btnBaseY - 224.0f * scale, "Buttons", btnSel);
+            auto drawBtnGuide = [&](float cx, float cy, float r, const char* tag, int id) {
+                bool sel = (mDraggingCluster == id);
+                drawRing(cx, cy, r + 6.0f * scale, 0.92f,
+                         sel ? rgba(1.0f, 0.88f, 0.22f, 0.98f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
+                drawDragTag(cx, cy - r - 18.0f * scale, tag, sel);
+            };
+            drawBtnGuide(ec.aX, ec.aY, ec.aR, "A", 8);
+            drawBtnGuide(ec.bX, ec.bY, ec.bR, "B", 9);
+            drawBtnGuide(ec.spinX, ec.spinY, ec.spinR, "SPIN", 10);
+            drawBtnGuide(ec.zX, ec.zY, ec.zR, "Z", 11);
+            drawBtnGuide(ec.plusX, ec.plusY, ec.plusR, "+", 12);
 
             // Camera D-Pad bounding outline
             if (mSettings.showDpad) {
-                float baseDpadX = mSettings.dpadOnRight ? (w - 380.0f * scale - cutoutInset) : (140.0f * scale + cutoutInset);
-                float baseDpadY = mSettings.dpadOnRight ? (h - 220.0f * scale) : (h - 390.0f * scale);
-                float curDpadX = baseDpadX + mSettings.dpadOffsetX;
-                float curDpadY = baseDpadY + mSettings.dpadOffsetY;
                 bool dpadSel = (mDraggingCluster == 3);
-                drawRing(curDpadX, curDpadY, 74.0f * scale, 0.945f,
+                drawRing(ec.dpadX, ec.dpadY, 74.0f * scale, 0.945f,
                          dpadSel ? rgba(1.0f, 0.88f, 0.22f, 0.96f) : rgba(0.28f, 0.82f, 1.0f, 0.88f));
-                drawDragTag(curDpadX, curDpadY - 90.0f * scale, "Camera D-Pad", dpadSel);
+                drawDragTag(ec.dpadX, ec.dpadY - 90.0f * scale, "Camera D-Pad", dpadSel);
             }
         }
 
@@ -5825,7 +5917,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y3 + 1 * rowH, true, "Stick Layout", 216.0f * uiScale, kPadSwap, 2, mSettings.padSwapSticks ? 1 : 0, HIT_SEG_PAD_STICK_SWAP);
                 } else if (mSettingsTab == 1) {
                     // ---------- Display ----------
-                    float y = beginGroup("Screen & Quality", 5 * rowH);
+                    float y = beginGroup("Screen & Quality", 6 * rowH);
                     static const char* kAsp[3] = { "16:9", "4:3", "Full" };
                     drawRowSeg(y + 0 * rowH, false, "Aspect Ratio", 252.0f * uiScale, kAsp, 3, std::max(0, std::min(2, mSettings.aspectMode)), HIT_SEG_ASPECT_MODE);
                     drawRowToggle(y + 1 * rowH, true, "Camera Cutout", "Extend image into punch-hole area", mSwAnimCameraCutout, HIT_TOGGLE_CAMERA_CUTOUT);
@@ -5837,6 +5929,25 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y + 2 * rowH, true, "Resolution", 320.0f * uiScale, kResLbl, 5, dispIdx, HIT_SEG_RESOLUTION, kResMap);
                     drawRowToggle(y + 3 * rowH, true, "HD UI & Textures", "Sharp upscaled HUD and icons", mSwAnimHdUi, HIT_TOGGLE_HD_UI);
                     drawRowToggle(y + 4 * rowH, true, "Wii Remote Splash", "Show safety screen on startup", mSwAnimWiiStrap, HIT_TOGGLE_WII_STRAP);
+                    {
+                        float ry = y + 5 * rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        float midY = ry + rowH * 0.5f;
+                        char hLbl[36];
+                        snprintf(hLbl, sizeof(hLbl), "HUD Position (%d%%)", (int)lroundf(mSettings.hudSpread * 100.0f));
+                        drawText(hLbl, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                        float bw = 58.0f * uiScale, rstW = 68.0f * uiScale, gap = 8.0f * uiScale;
+                        float ox1 = colX1 - padX, ox0 = ox1 - bw;
+                        float rx1 = ox0 - gap,    rx0 = rx1 - rstW;
+                        float ix1 = rx0 - gap,    ix0 = ix1 - bw;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        drawPillLabelBtn(ix0, by0, ix1, by1, "In", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.34f);
+                        drawPillLabelBtn(rx0, by0, rx1, by1, "Reset", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.32f);
+                        drawPillLabelBtn(ox0, by0, ox1, by1, "Out", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.34f);
+                        pushDeckHit(ix0, by0 - 4.0f * uiScale, ix1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, -1);
+                        pushDeckHit(rx0, by0 - 4.0f * uiScale, rx1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, 0);
+                        pushDeckHit(ox0, by0 - 4.0f * uiScale, ox1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, 1);
+                    }
 
                     bool anyTempOn = mSettings.fpsShowCpuTemp || mSettings.fpsShowGpuTemp || mSettings.fpsShowBattTemp;
                     int fpsRows = mSettings.showFpsCounter ? (11 + (anyTempOn ? 1 : 0)) : 2;

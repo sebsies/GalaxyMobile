@@ -48,6 +48,7 @@ __attribute__((weak)) int port_is_fullscreen_aspect(void) { return 0; }
 __attribute__((weak)) int port_is_4x3_aspect(void) { return 0; }
 __attribute__((weak)) void port_audio_set_paused(int paused) { (void)paused; }
 __attribute__((weak)) float port_get_display_aspect(void) { return 16.0f / 9.0f; }
+__attribute__((weak)) float port_get_hud_spread(void) { return 1.0f; }
 __attribute__((weak)) int port_is_plus_edition(void) { return 0; }
 __attribute__((weak)) int port_is_early_luigi_unlocked(void) { return 0; }
 __attribute__((weak)) int port_is_modern_boo_flight(void) { return 0; }

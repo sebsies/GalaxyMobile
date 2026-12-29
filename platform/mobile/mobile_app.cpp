@@ -1809,6 +1809,10 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
 }
 
 extern "C" {
+float port_get_hud_spread(void) {
+    return mobile_ui::UIOverlay::get().settings().hudSpread;
+}
+
 float port_get_display_aspect(void) {
     if (gMobile.vpH > 0 && gMobile.vpW > 0) {
         return (float)gMobile.vpW / (float)gMobile.vpH;

@@ -79,6 +79,17 @@ struct Settings {
     float stickOffsetY = 0.0f;
     float buttonOffsetX = 0.0f;
     float buttonOffsetY = 0.0f;
+    float btnAOffsetX = 0.0f;
+    float btnAOffsetY = 0.0f;
+    float btnBOffsetX = 0.0f;
+    float btnBOffsetY = 0.0f;
+    float btnSpinOffsetX = 0.0f;
+    float btnSpinOffsetY = 0.0f;
+    float btnZOffsetX = 0.0f;
+    float btnZOffsetY = 0.0f;
+    float btnPlusOffsetX = 0.0f;
+    float btnPlusOffsetY = 0.0f;
+    float hudSpread = 1.0f; // 0.65 (closer to center) .. 1.35 (farther to edges)
     bool showDpad = true;
     bool dpadOnRight = false;
     float dpadOffsetX = 0.0f;
@@ -191,7 +202,7 @@ private:
     float mDrawerAnim = 0.0f; // 0.0 = closed offscreen, 1.0 = fully open
     int64_t mLastAnimTime = 0;
     bool mEditLayoutMode = false;
-    int mDraggingCluster = 0; // 0 = none, 1 = stick cluster, 2 = button cluster, 3 = dpad, 4 = fps pos, 5 = fps resize
+    int mDraggingCluster = 0; // 0=none, 1=stick, 2=legacy btns, 3=dpad, 4=fps pos, 5=fps resize, 6=save, 7=reset, 8=A, 9=B, 10=SPIN, 11=Z, 12=PLUS
     int mDragPointerId = -1;
     bool mEditSavePressed = false;
     bool mEditResetPressed = false;
@@ -314,6 +325,7 @@ private:
 
     // Virtual Stick State
     int mStickPointerId = -1;
+    int mPointerFingerId = -1;
     float mStickBaseX = 0.0f;
     float mStickBaseY = 0.0f;
     float mStickKnobX = 0.0f;

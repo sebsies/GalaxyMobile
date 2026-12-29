@@ -72,6 +72,44 @@ namespace {
         return (disp > hud + 0.01f) ? (disp / hud) : 1.0f;
     }
 
+    extern "C" float port_get_hud_spread(void);
+
+    bool isHudSpreadLayout(const char* name) {
+        if (name == nullptr) return false;
+        static const char* const kNames[] = {
+            "StarCounter",
+            "CoinCounter",
+            "StarPieceCounter",
+            "PlayerLeft",
+            "PurpleCoinCounter",
+            "HitPointMeter",
+            "SuddenDeathMeter",
+            "BombTimer",
+            "OneUp",
+        };
+        for (u32 i = 0; i < ARRAY_SIZE(kNames); i++) {
+            if (strcmp(name, kNames[i]) == 0) return true;
+        }
+        return false;
+    }
+
+    void accumPaneCenterX(nw4r::lyt::Pane* pPane, f32& sumX, int& count) {
+        if (pPane == nullptr) return;
+        for (nw4r::lyt::PaneList::Iterator it = pPane->mChildList.GetBeginIter(); it != pPane->mChildList.GetEndIter(); ++it) {
+            sumX += it->mGlbMtx.m[0][3];
+            count++;
+            accumPaneCenterX(&(*it), sumX, count);
+        }
+    }
+
+    void shiftPaneTreeGlbX(nw4r::lyt::Pane* pPane, f32 dx) {
+        if (pPane == nullptr) return;
+        pPane->mGlbMtx.m[0][3] += dx;
+        for (nw4r::lyt::PaneList::Iterator it = pPane->mChildList.GetBeginIter(); it != pPane->mChildList.GetEndIter(); ++it) {
+            shiftPaneTreeGlbX(&(*it), dx);
+        }
+    }
+
     struct FullscreenPaneRule {
         const char* layout;
         const char* pane;
@@ -609,6 +647,24 @@ void LayoutManager::calcAnimWithoutLocationAdjust(const nw4r::lyt::DrawInfo& rDr
                 pPane->mGlbMtx.m[0][1] *= widenScale;
                 pPane->mGlbMtx.m[0][2] *= widenScale;
                 pPane->mGlbMtx.m[0][3] *= widenScale;
+            }
+        }
+        if (::isHudSpreadLayout(mLayoutName)) {
+            f32 spread = port_get_hud_spread();
+            if (spread < 0.65f) spread = 0.65f;
+            if (spread > 1.35f) spread = 1.35f;
+            if (spread < 0.995f || spread > 1.005f) {
+                f32 sumX = 0.0f;
+                int count = 0;
+                ::accumPaneCenterX(mLayout->mpRootPane, sumX, count);
+                if (count > 0) {
+                    f32 avgX = sumX / (f32)count;
+                    f32 side = (avgX < -30.0f) ? -1.0f : ((avgX > 30.0f) ? 1.0f : 0.0f);
+                    if (side != 0.0f) {
+                        f32 dx = side * (spread - 1.0f) * 180.0f;
+                        ::shiftPaneTreeGlbX(mLayout->mpRootPane, dx);
+                    }
+                }
             }
         }
     }
