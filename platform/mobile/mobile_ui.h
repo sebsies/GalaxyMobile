@@ -349,15 +349,21 @@ private:
     // Performance overlay state
     float mCurrentFps = 0.0f;
     int mDisplayedFps = -1;
+    float mFpsPopAnim = 0.0f;
+    float mMonitorPopAnim = 0.0f;
+    int mMonitorLastCount = 0;
 
     // Animated Boot / Loading Screen state
     bool mIsLoading = true;
     float mLoadingFade = 1.0f;
 
-    // Hold-to-skip cutscene indicator state (3s hold, 3 progressive indicators)
+    // Hold-to-skip cutscene indicator state (3s hold, 3 progressive SMG Power Stars)
     bool mSkipTouchHeld = false;
     int64_t mSbTapDownNs = 0;
     float mSkipUiAlpha = 0.0f;
+    float mSkipPopScale = 0.0f;
+    float mSkipStarPop[3] = { 0.0f, 0.0f, 0.0f };
+    float mSkipCompletePop = 0.0f;
     int mSkipLastLit = 0;
     unsigned mSkipSeenCount = 0;
     bool mSkipCountInit = false;

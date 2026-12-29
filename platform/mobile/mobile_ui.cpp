@@ -1045,7 +1045,10 @@ bool UIOverlay::needsRedraw() {
         int sf = 0;
         unsigned sc = 0;
         port_skip_indicator(&sp, &sf, &sc);
-        if (sp > 0.005f || sf != 0 || mSkipUiAlpha > 0.01f || (mSkipCompleteUntilNs != 0 && monotonicNowNs() < mSkipCompleteUntilNs)) {
+        if (sp > 0.005f || sf != 0 || mSkipUiAlpha > 0.01f || mSkipCompletePop > 0.01f ||
+            mSkipStarPop[0] > 0.01f || mSkipStarPop[1] > 0.01f || mSkipStarPop[2] > 0.01f ||
+            mFpsPopAnim > 0.01f || mMonitorPopAnim > 0.01f ||
+            (mSkipCompleteUntilNs != 0 && monotonicNowNs() < mSkipCompleteUntilNs)) {
             return true;
         }
     }
@@ -1312,6 +1315,10 @@ void UIOverlay::setFps(float fps) {
     mCurrentFps = std::max(0.0f, fps);
     int rounded = (int)lroundf(mCurrentFps);
     if (rounded != mDisplayedFps) {
+        auto tier = [](int v) { return v >= 55 ? 2 : (v >= 35 ? 1 : (v >= 0 ? 0 : -1)); };
+        if (mDisplayedFps >= 0 && (abs(rounded - mDisplayedFps) >= 3 || tier(rounded) != tier(mDisplayedFps))) {
+            mFpsPopAnim = 1.0f;
+        }
         mDisplayedFps = rounded;
         if (mSettings.showFpsCounter) {
             mDirty = true;
@@ -4076,6 +4083,36 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         }
     }
 
+    // Layered authentic Super Mario Galaxy Power Star helper (halo + Wii dark outline + body + bright core)
+    auto drawSmgMiniStar = [&](float cx, float cy, float r, const Color& bodyCol, const Color& outlineCol,
+                               const Color& coreCol, float rot, float alpha) {
+        if (alpha <= 0.005f || r <= 0.2f) return;
+        drawCircle(cx, cy, r * 1.48f, rgba(bodyCol.r, bodyCol.g, bodyCol.b, 0.34f * alpha));
+        drawStar(cx, cy, r * 1.24f, rgba(outlineCol.r, outlineCol.g, outlineCol.b, 0.90f * alpha), rot);
+        drawStar(cx, cy, r, rgba(bodyCol.r, bodyCol.g, bodyCol.b, alpha), rot);
+        drawStar(cx, cy, r * 0.56f, rgba(coreCol.r, coreCol.g, coreCol.b, 0.96f * alpha), rot);
+    };
+
+    auto drawShadowText = [&](const char* txt, float x, float baseline, float ts, const Color& col, int align, float shOff, float shAlpha) {
+        drawText(txt, x, baseline + shOff, ts, rgba(0.02f, 0.07f, 0.16f, shAlpha * col.a), align);
+        drawText(txt, x, baseline, ts, col, align);
+    };
+
+    // Subtle periodic Wii PicShine diagonal sweep clipped gently inside a pill
+    auto drawPillShine = [&](float px, float py, float pw, float ph, float phase, float alpha) {
+        if (phase < 0.0f || phase > 1.0f || alpha <= 0.005f) return;
+        float barW = std::min(pw * 0.30f, ph * 0.95f);
+        float sx = px + (pw + barW) * phase - barW * 0.5f;
+        float x0 = std::max(px + ph * 0.30f, sx - barW * 0.5f);
+        float x1 = std::min(px + pw - ph * 0.30f, sx + barW * 0.5f);
+        if (x1 <= x0 + 0.5f) return;
+        float bell = sinf(phase * 3.14159265f);
+        drawRoundRect(x0, py + 2.0f * uiScale, x1, py + ph * 0.52f, (ph * 0.25f),
+                      rgba(1.0f, 1.0f, 1.0f, 0.20f * bell * alpha));
+    };
+
+    float uiClock = (float)((now % 60000000000LL) * 1e-9);
+
     auto drawFpsPill = [&]() {
         float fpsX, fpsY, fpsW, fpsH, fpsBaseW;
         computeFpsRect(screenW, screenH, fpsX, fpsY, fpsW, fpsH, fpsBaseW);
@@ -4085,20 +4122,34 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
         float dummyBase = 0.0f;
         MonitorLayout ml = calcMonitorLayout(mSettings, fs, baseDpi, fpsScale, screenW, hasSmgAssets, smg, dummyBase);
+        if (ml.count != mMonitorLastCount) {
+            mMonitorLastCount = ml.count;
+            mMonitorPopAnim = 1.0f;
+        }
+        if (mMonitorPopAnim > 0.0f) {
+            mMonitorPopAnim = std::max(0.0f, mMonitorPopAnim - dt * 3.6f);
+            mDirty = true;
+        }
+        if (mFpsPopAnim > 0.0f) {
+            mFpsPopAnim = std::max(0.0f, mFpsPopAnim - dt * 4.4f);
+            mDirty = true;
+        }
+
         mobile_perf::PerfStats ps = mobile_perf::getStats();
         bool useF = mSettings.fpsTempFahrenheit;
         auto toUnit = [&](float c) { return useF ? (c * 1.8f + 32.0f) : c; };
         const char* uLbl = useF ? "F" : "C";
 
-        auto drawGlossyPillShell = [&](float px, float py, float pw, float ph, const Color& rimCol) {
+        auto drawGlossyPillShell = [&](float px, float py, float pw, float ph, const Color& rimCol, float shinePhase) {
             float pillR = ph * 0.5f;
             if (!drawSmgCapsule(px, py, px + pw, py + ph, smg_ui::TEX_BTN_C,
-                                rimCol, rgba(0.03f, 0.14f, 0.24f, 0.84f), 1.0f, true)) {
-                drawRoundRect(px, py, px + pw, py + ph, pillR, rgba(0.32f, 0.42f, 0.58f, 0.58f));
+                                rimCol, rgba(0.03f, 0.14f, 0.24f, 0.85f), 1.0f, true)) {
+                drawRoundRect(px, py, px + pw, py + ph, pillR, rgba(rimCol.r, rimCol.g, rimCol.b, 0.68f));
                 float inset = 1.2f * baseDpi;
                 drawRoundRect(px + inset, py + inset, px + pw - inset, py + ph - inset,
-                              std::max(1.0f, pillR - inset), rgba(0.06f, 0.08f, 0.12f, 0.84f));
+                              std::max(1.0f, pillR - inset), rgba(0.03f, 0.13f, 0.24f, 0.86f));
             }
+            drawPillShine(px, py, pw, ph, shinePhase, 0.72f);
         };
 
         // Draws bold outlined SMG digits if valid (>= 0), otherwise crisp "--", returns exact advance width.
@@ -4111,40 +4162,41 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 drawSmgDigits(numStr, x, baseline, digH, col, 0);
                 return smg.font(smg_ui::FONT_NUM).measureText(numStr, digH);
             }
-            drawText(numStr, x, baseline - 1.5f * fs, fallbackTs, col, 0);
+            drawShadowText(numStr, x, baseline - 1.5f * fs, fallbackTs, col, 0, 0.9f * fs, 0.55f);
             return measureUiText(numStr, fallbackTs);
         };
 
         auto usageDotCol = [](float pct) -> Color {
             if (pct < 0.0f) return rgba(0.45f, 0.65f, 0.85f, 0.85f);
-            if (pct >= 85.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
-            if (pct >= 65.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
-            return rgba(0.32f, 0.82f, 1.0f, 1.0f);
+            if (pct >= 85.0f) return rgba(0.98f, 0.38f, 0.36f, 1.0f);
+            if (pct >= 65.0f) return rgba(1.0f, 0.82f, 0.22f, 1.0f);
+            return rgba(0.32f, 0.84f, 1.0f, 1.0f);
         };
         auto chipTempCol = [](float c) -> Color {
             if (c < -100.0f) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
-            if (c >= 85.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
-            if (c >= 70.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
-            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+            if (c >= 85.0f) return rgba(0.98f, 0.38f, 0.36f, 1.0f);
+            if (c >= 70.0f) return rgba(1.0f, 0.82f, 0.22f, 1.0f);
+            return rgba(0.34f, 0.92f, 0.56f, 1.0f);
         };
         auto battTempCol = [](float c) -> Color {
             if (c < -100.0f) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
-            if (c >= 43.0f) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
-            if (c >= 38.0f) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
-            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+            if (c >= 43.0f) return rgba(0.98f, 0.38f, 0.36f, 1.0f);
+            if (c >= 38.0f) return rgba(1.0f, 0.82f, 0.22f, 1.0f);
+            return rgba(0.34f, 0.92f, 0.56f, 1.0f);
         };
         auto battPctCol = [](int pct, bool charging) -> Color {
-            if (charging) return rgba(0.36f, 0.96f, 0.64f, 1.0f);
+            if (charging) return rgba(0.38f, 0.96f, 0.66f, 1.0f);
             if (pct < 0) return rgba(0.55f, 0.68f, 0.82f, 0.85f);
-            if (pct <= 15) return rgba(0.960f, 0.360f, 0.360f, 1.0f);
-            if (pct <= 30) return rgba(0.984f, 0.749f, 0.141f, 1.0f);
-            return rgba(0.290f, 0.871f, 0.502f, 1.0f);
+            if (pct <= 15) return rgba(0.98f, 0.38f, 0.36f, 1.0f);
+            if (pct <= 30) return rgba(1.0f, 0.82f, 0.22f, 1.0f);
+            return rgba(0.34f, 0.92f, 0.56f, 1.0f);
         };
 
-        const Color defaultRim = rgba(0.32f, 0.72f, 0.96f, 0.85f);
-        const Color lblCol = rgba(0.76f, 0.90f, 1.0f, 0.94f);
-        const Color unitCol = rgba(0.84f, 0.93f, 1.0f, 0.95f);
+        const Color defaultRim = rgba(0.32f, 0.72f, 0.96f, 0.86f);
+        const Color lblCol = rgba(0.80f, 0.92f, 1.0f, 0.96f);
+        const Color unitCol = rgba(0.88f, 0.95f, 1.0f, 0.96f);
         const Color whiteCol = rgba(1.0f, 1.0f, 1.0f, 1.0f);
+        const Color darkOutline = rgba(0.03f, 0.10f, 0.22f, 1.0f);
         float digH = 16.5f * fs;
         float unitTs = 0.25f * fs;
         float lblTs = 0.25f * fs;
@@ -4163,33 +4215,61 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             return s;
         };
 
+        float clusterBounce = 1.0f + 0.08f * sinf(mMonitorPopAnim * 3.14159265f);
+
         for (int i = 0; i < ml.count; i++) {
             const auto& p = ml.pills[i];
-            float px = fpsX + p.x;
-            float py = fpsY + p.y;
-            float pw = p.w;
-            float ph = p.h;
-            float midY = py + ph * 0.5f;
-            float numBase = py + 20.8f * fs;
-            float txtBase = py + 18.6f * fs;
+            float pScale = clusterBounce;
+            if (p.kind == MonitorLayout::PILL_FPS && mFpsPopAnim > 0.0f) {
+                pScale *= (1.0f + 0.06f * sinf(mFpsPopAnim * 3.14159265f));
+            }
+            float cxMid = fpsX + p.x + p.w * 0.5f;
+            float cyMid = fpsY + p.y + p.h * 0.5f;
+            float pw = p.w * pScale;
+            float ph = p.h * pScale;
+            float px = cxMid - pw * 0.5f;
+            float py = cyMid - ph * 0.5f;
+            float midY = cyMid;
+            float numBase = py + 20.8f * fs * pScale;
+            float txtBase = py + 18.6f * fs * pScale;
+            float sfs = fs * pScale;
+
+            // Gentle staggered diagonal Wii glass shimmer every ~6 seconds
+            float cycle = fmodf(uiClock + (float)i * 1.15f, 6.0f);
+            float shinePhase = (cycle < 0.75f) ? (cycle / 0.75f) : -1.0f;
 
             if (p.kind == MonitorLayout::PILL_FPS) {
-                Color dotCol = rgba(0.45f, 0.65f, 0.85f, 0.90f);
-                if (mDisplayedFps >= 55) dotCol = rgba(0.290f, 0.871f, 0.502f, 1.0f);
-                else if (mDisplayedFps >= 35) dotCol = rgba(0.984f, 0.749f, 0.141f, 1.0f);
-                else if (mDisplayedFps >= 0) dotCol = rgba(0.960f, 0.360f, 0.360f, 1.0f);
+                Color starCol = rgba(0.45f, 0.70f, 0.92f, 1.0f);
+                Color rimCol = defaultRim;
+                if (mDisplayedFps >= 55) {
+                    starCol = rgba(0.38f, 0.94f, 0.56f, 1.0f);
+                    rimCol = rgba(0.34f, 0.80f, 1.0f, 0.90f);
+                } else if (mDisplayedFps >= 35) {
+                    starCol = rgba(1.0f, 0.82f, 0.22f, 1.0f);
+                    rimCol = rgba(1.0f, 0.80f, 0.28f, 0.90f);
+                } else if (mDisplayedFps >= 0) {
+                    starCol = rgba(0.98f, 0.38f, 0.36f, 1.0f);
+                    rimCol = rgba(0.98f, 0.42f, 0.40f, 0.92f);
+                }
 
-                drawGlossyPillShell(px, py, pw, ph, defaultRim);
-                drawCircle(px + 12.0f * fs, midY, 4.0f * fs, dotCol);
+                drawGlossyPillShell(px, py, pw, ph, rimCol, shinePhase);
+                float starSway = sinf(uiClock * 2.8f) * 0.18f;
+                float starPop = 1.0f + 0.24f * sinf(mFpsPopAnim * 3.14159265f);
+                drawSmgMiniStar(px + 12.2f * sfs, midY, 5.1f * sfs * starPop, starCol, darkOutline,
+                                rgba(0.96f, 1.0f, 0.92f, 1.0f), starSway, 1.0f);
+
                 char numOnly[16];
+                float fpsNumH = 17.5f * sfs * (1.0f + 0.10f * sinf(mFpsPopAnim * 3.14159265f));
                 if (mDisplayedFps >= 0 && snprintf(numOnly, sizeof(numOnly), "%d", mDisplayedFps) > 0 &&
-                    drawSmgDigits(numOnly, px + 21.5f * fs, py + 20.8f * fs, 17.5f * fs, whiteCol, 0)) {
-                    drawText("FPS", px + pw - 9.5f * fs, py + 18.8f * fs, 0.26f * fs, rgba(0.88f, 0.94f, 1.0f, 0.96f), 2);
+                    drawSmgDigits(numOnly, px + 21.5f * sfs, py + 20.8f * sfs, fpsNumH, whiteCol, 0)) {
+                    drawShadowText("FPS", px + pw - 9.5f * sfs, py + 18.8f * sfs, 0.26f * sfs,
+                                   rgba(0.90f, 0.96f, 1.0f, 0.98f), 2, 0.9f * sfs, 0.55f);
                 } else {
                     char fpsTxt[32];
                     if (mDisplayedFps >= 0) snprintf(fpsTxt, sizeof(fpsTxt), "%d FPS", mDisplayedFps);
                     else snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
-                    drawText(fpsTxt, px + 21.5f * fs, py + 18.8f * fs, 0.34f * fs, rgba(0.96f, 0.97f, 1.0f, 0.98f), 0);
+                    drawShadowText(fpsTxt, px + 21.5f * sfs, py + 18.8f * sfs, 0.34f * sfs,
+                                   rgba(0.96f, 0.97f, 1.0f, 0.98f), 0, 0.9f * sfs, 0.55f);
                 }
             } else if (p.kind == MonitorLayout::PILL_CPU || p.kind == MonitorLayout::PILL_GPU) {
                 bool isCpu = (p.kind == MonitorLayout::PILL_CPU);
@@ -4200,38 +4280,43 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 float tempC = isCpu ? ps.cpuTempC : ps.gpuTempC;
 
                 int sev = severity(hasUse ? useVal : -1.0f, hasTemp ? tempC : -1000.0f, false);
-                Color dotCol = (sev == 2) ? rgba(0.960f, 0.360f, 0.360f, 1.0f)
-                             : (sev == 1) ? rgba(0.984f, 0.749f, 0.141f, 1.0f)
-                             : (hasUse ? usageDotCol(useVal) : chipTempCol(tempC));
-                Color rimCol = (sev == 2) ? rgba(0.96f, 0.42f, 0.40f, 0.90f)
-                             : (sev == 1) ? rgba(0.98f, 0.78f, 0.28f, 0.88f)
+                Color starCol = (sev == 2) ? rgba(0.98f, 0.38f, 0.36f, 1.0f)
+                              : (sev == 1) ? rgba(1.0f, 0.82f, 0.22f, 1.0f)
+                              : (hasUse ? usageDotCol(useVal) : chipTempCol(tempC));
+                Color rimCol = (sev == 2) ? rgba(0.98f, 0.42f, 0.40f, 0.92f)
+                             : (sev == 1) ? rgba(1.0f, 0.80f, 0.28f, 0.90f)
                              : defaultRim;
 
-                drawGlossyPillShell(px, py, pw, ph, rimCol);
-                drawCircle(px + 12.5f * fs, midY, 3.6f * fs, dotCol);
-                float cx = px + 21.0f * fs;
-                drawText(tag, cx, txtBase, lblTs, lblCol, 0);
-                cx += measureUiText(tag, lblTs) + 6.0f * fs;
+                drawGlossyPillShell(px, py, pw, ph, rimCol, shinePhase);
+                float pulse = (sev > 0) ? (1.0f + 0.12f * sinf(uiClock * (sev == 2 ? 9.0f : 5.0f))) : 1.0f;
+                float sway = sinf(uiClock * 2.4f + (isCpu ? 0.8f : 2.1f)) * 0.16f;
+                drawSmgMiniStar(px + 12.2f * sfs, midY, 4.7f * sfs * pulse, starCol, darkOutline,
+                                rgba(0.95f, 0.98f, 1.0f, 1.0f), sway, 1.0f);
+
+                float cx = px + 21.0f * sfs;
+                drawShadowText(tag, cx, txtBase, lblTs * pScale, lblCol, 0, 0.85f * sfs, 0.55f);
+                cx += measureUiText(tag, lblTs * pScale) + 6.0f * sfs;
 
                 if (hasUse) {
                     char uNum[16];
                     if (useVal >= 0.0f) snprintf(uNum, sizeof(uNum), "%d", (int)lroundf(useVal));
                     else snprintf(uNum, sizeof(uNum), "--");
-                    cx += drawPillNum(uNum, cx, numBase, digH, fbNumTs, whiteCol) + 1.5f * fs;
-                    drawText("%", cx, txtBase, unitTs, unitCol, 0);
-                    cx += measureUiText("%", unitTs);
+                    cx += drawPillNum(uNum, cx, numBase, digH * pScale, fbNumTs * pScale, whiteCol) + 1.5f * sfs;
+                    drawShadowText("%", cx, txtBase, unitTs * pScale, unitCol, 0, 0.8f * sfs, 0.55f);
+                    cx += measureUiText("%", unitTs * pScale);
                 }
                 if (hasUse && hasTemp) {
-                    drawCircle(cx + 5.5f * fs, midY, 1.4f * fs, rgba(0.75f, 0.88f, 1.0f, 0.55f));
-                    cx += 11.0f * fs;
+                    float sp = 0.65f + 0.35f * sinf(uiClock * 4.0f + (isCpu ? 0.0f : 1.7f));
+                    drawSparkle(cx + 5.5f * sfs, midY, 2.8f * sfs * sp, rgba(0.84f, 0.94f, 1.0f, 0.85f), uiClock * 0.4f);
+                    cx += 11.0f * sfs;
                 }
                 if (hasTemp) {
                     char tNum[16];
                     if (tempC > -100.0f) snprintf(tNum, sizeof(tNum), "%d", (int)lroundf(toUnit(tempC)));
                     else snprintf(tNum, sizeof(tNum), "--");
                     Color tCol = (tempC >= 70.0f) ? chipTempCol(tempC) : whiteCol;
-                    cx += drawPillNum(tNum, cx, numBase, digH, fbNumTs, tCol) + 1.5f * fs;
-                    drawText(uLbl, cx, txtBase, unitTs, unitCol, 0);
+                    cx += drawPillNum(tNum, cx, numBase, digH * pScale, fbNumTs * pScale, tCol) + 1.5f * sfs;
+                    drawShadowText(uLbl, cx, txtBase, unitTs * pScale, unitCol, 0, 0.8f * sfs, 0.55f);
                 }
             } else if (p.kind == MonitorLayout::PILL_BAT) {
                 bool hasPct = mSettings.fpsShowBattPct;
@@ -4242,53 +4327,59 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 if (hasPct && ps.batteryPct >= 0 && ps.batteryPct <= 15 && !ps.batteryCharging) sev = 2;
                 else if (hasPct && ps.batteryPct >= 0 && ps.batteryPct <= 30 && !ps.batteryCharging) sev = std::max(sev, 1);
 
-                Color rimCol = (sev == 2) ? rgba(0.96f, 0.42f, 0.40f, 0.90f)
-                             : (sev == 1) ? rgba(0.98f, 0.78f, 0.28f, 0.88f)
-                             : (ps.batteryCharging ? rgba(0.36f, 0.95f, 0.65f, 0.90f) : defaultRim);
+                Color rimCol = (sev == 2) ? rgba(0.98f, 0.42f, 0.40f, 0.92f)
+                             : (sev == 1) ? rgba(1.0f, 0.80f, 0.28f, 0.90f)
+                             : (ps.batteryCharging ? rgba(0.38f, 0.96f, 0.66f, 0.92f) : defaultRim);
 
-                drawGlossyPillShell(px, py, pw, ph, rimCol);
+                drawGlossyPillShell(px, py, pw, ph, rimCol, shinePhase);
 
-                // Glossy procedural battery icon matching SMG pill palette
-                float bx = px + 11.0f * fs;
-                float bw = 14.5f * fs;
-                float bh = 9.0f * fs;
+                // Glossy SMG Wii battery icon with white top gloss glint
+                float bx = px + 11.0f * sfs;
+                float bw = 14.5f * sfs;
+                float bh = 9.4f * sfs;
                 float by = midY - bh * 0.5f;
-                drawRoundRect(bx, by, bx + bw, by + bh, 2.0f * fs, rgba(0.86f, 0.94f, 1.0f, 0.92f));
-                float bi = 1.15f * std::max(0.75f, fs);
-                drawRoundRect(bx + bi, by + bi, bx + bw - bi, by + bh - bi, 1.2f * fs, rgba(0.03f, 0.12f, 0.22f, 0.94f));
-                // Positive terminal nub
-                drawRoundRect(bx + bw + 0.5f * fs, midY - 2.1f * fs, bx + bw + 2.2f * fs, midY + 2.1f * fs,
-                              0.8f * fs, rgba(0.86f, 0.94f, 1.0f, 0.90f));
-                // Fill bar
+                drawRoundRect(bx, by, bx + bw, by + bh, 2.2f * sfs, rgba(0.88f, 0.95f, 1.0f, 0.95f));
+                float bi = 1.15f * std::max(0.75f, sfs);
+                drawRoundRect(bx + bi, by + bi, bx + bw - bi, by + bh - bi, 1.3f * sfs, rgba(0.03f, 0.12f, 0.22f, 0.94f));
+                drawRoundRect(bx + bw + 0.5f * sfs, midY - 2.1f * sfs, bx + bw + 2.2f * sfs, midY + 2.1f * sfs,
+                              0.8f * sfs, rgba(0.88f, 0.95f, 1.0f, 0.92f));
                 float frac = (ps.batteryPct >= 0) ? std::max(0.08f, std::min(1.0f, ps.batteryPct / 100.0f)) : 0.0f;
                 if (frac > 0.0f) {
-                    float fPad = bi + 0.8f * fs;
+                    float fPad = bi + 0.8f * sfs;
                     float fMaxW = std::max(1.0f, bw - 2.0f * fPad);
                     drawRoundRect(bx + fPad, by + fPad, bx + fPad + fMaxW * frac, by + bh - fPad,
-                                  0.8f * fs, pctCol);
+                                  0.9f * sfs, pctCol);
+                    // Gloss highlight across upper half of liquid charge bar
+                    drawRoundRect(bx + fPad, by + fPad, bx + fPad + fMaxW * frac, by + bh * 0.48f,
+                                  0.6f * sfs, rgba(1.0f, 1.0f, 1.0f, 0.35f));
+                }
+                if (ps.batteryCharging) {
+                    float tw = 0.72f + 0.28f * sinf(uiClock * 7.5f);
+                    drawSparkle(bx + bw * 0.52f, midY, 4.6f * sfs * tw, rgba(1.0f, 0.96f, 0.58f, 0.96f), uiClock * 1.4f);
                 }
 
-                float cx = px + 33.5f * fs;
+                float cx = px + 33.5f * sfs;
                 if (hasPct) {
                     char pNum[16];
                     if (ps.batteryPct >= 0) snprintf(pNum, sizeof(pNum), "%d", ps.batteryPct);
                     else snprintf(pNum, sizeof(pNum), "--");
                     Color nCol = (ps.batteryPct >= 0 && ps.batteryPct <= 15 && !ps.batteryCharging) ? pctCol : whiteCol;
-                    cx += drawPillNum(pNum, cx, numBase, digH, fbNumTs, nCol) + 1.5f * fs;
-                    drawText("%", cx, txtBase, unitTs, unitCol, 0);
-                    cx += measureUiText("%", unitTs);
+                    cx += drawPillNum(pNum, cx, numBase, digH * pScale, fbNumTs * pScale, nCol) + 1.5f * sfs;
+                    drawShadowText("%", cx, txtBase, unitTs * pScale, unitCol, 0, 0.8f * sfs, 0.55f);
+                    cx += measureUiText("%", unitTs * pScale);
                 }
                 if (hasPct && hasTemp) {
-                    drawCircle(cx + 5.5f * fs, midY, 1.4f * fs, rgba(0.75f, 0.88f, 1.0f, 0.55f));
-                    cx += 11.0f * fs;
+                    float sp = 0.65f + 0.35f * sinf(uiClock * 4.0f + 3.1f);
+                    drawSparkle(cx + 5.5f * sfs, midY, 2.8f * sfs * sp, rgba(0.84f, 0.94f, 1.0f, 0.85f), uiClock * 0.4f);
+                    cx += 11.0f * sfs;
                 }
                 if (hasTemp) {
                     char tNum[16];
                     if (ps.batteryTempC > -100.0f) snprintf(tNum, sizeof(tNum), "%d", (int)lroundf(toUnit(ps.batteryTempC)));
                     else snprintf(tNum, sizeof(tNum), "--");
                     Color tCol = (ps.batteryTempC >= 38.0f) ? tempCol : whiteCol;
-                    cx += drawPillNum(tNum, cx, numBase, digH, fbNumTs, tCol) + 1.5f * fs;
-                    drawText(uLbl, cx, txtBase, unitTs, unitCol, 0);
+                    cx += drawPillNum(tNum, cx, numBase, digH * pScale, fbNumTs * pScale, tCol) + 1.5f * sfs;
+                    drawShadowText(uLbl, cx, txtBase, unitTs * pScale, unitCol, 0, 0.8f * sfs, 0.55f);
                 }
             }
         }
@@ -4579,7 +4670,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     // inside decomp/src/Game/Screen/PauseMenu.cpp (exact glow/reflection, animations, SFX, cursor on top!),
     // and PictureBook already renders Nintendo's real BackButton.arc via PictureBookCloseButton.cpp.
 
-    // 3. Universal 3-second hold-to-skip cutscene indicator (3 small progressive glowing dots)
+    // 3. Universal 3-second hold-to-skip cutscene indicator (3 authentic SMG Power Stars + elastic pop & sparkle bursts!)
     if (mDrawerAnim < 0.95f) {
         float skipProg = 0.0f;
         int skipFwd = 0;
@@ -4590,7 +4681,9 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             mSkipCountInit = true;
         } else if (skipCount != mSkipSeenCount) {
             mSkipSeenCount = skipCount;
-            mSkipCompleteUntilNs = now + 450000000LL;
+            mSkipCompleteUntilNs = now + 520000000LL;
+            mSkipCompletePop = 1.0f;
+            for (int di = 0; di < 3; di++) mSkipStarPop[di] = 1.0f;
             mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
             mDirty = true;
         }
@@ -4601,9 +4694,25 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         }
         bool activeSkip = (skipProg > 0.005f) || (skipFwd != 0) || completeFlash;
         float tgtSkipAlpha = activeSkip ? 1.0f : 0.0f;
-        mSkipUiAlpha += (tgtSkipAlpha - mSkipUiAlpha) * (1.0f - expf((tgtSkipAlpha > mSkipUiAlpha ? -18.0f : -12.0f) * dt));
+        mSkipUiAlpha += (tgtSkipAlpha - mSkipUiAlpha) * (1.0f - expf((tgtSkipAlpha > mSkipUiAlpha ? -20.0f : -12.0f) * dt));
         if (fabsf(mSkipUiAlpha - tgtSkipAlpha) < 0.01f) mSkipUiAlpha = tgtSkipAlpha;
         else mDirty = true;
+
+        float tgtPop = activeSkip ? 1.0f : 0.0f;
+        mSkipPopScale += (tgtPop - mSkipPopScale) * (1.0f - expf((tgtPop > mSkipPopScale ? -16.0f : -14.0f) * dt));
+        if (fabsf(mSkipPopScale - tgtPop) < 0.005f) mSkipPopScale = tgtPop;
+        else mDirty = true;
+
+        if (mSkipCompletePop > 0.0f) {
+            mSkipCompletePop = std::max(0.0f, mSkipCompletePop - dt * 2.4f);
+            mDirty = true;
+        }
+        for (int di = 0; di < 3; di++) {
+            if (mSkipStarPop[di] > 0.0f) {
+                mSkipStarPop[di] = std::max(0.0f, mSkipStarPop[di] - dt * 2.6f);
+                mDirty = true;
+            }
+        }
 
         int litCount = 0;
         if (skipFwd != 0 || completeFlash || skipProg >= 0.999f) {
@@ -4613,8 +4722,13 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         } else if (skipProg >= (1.0f / 3.0f)) {
             litCount = 1;
         }
-        if (skipProg > 0.005f && litCount > mSkipLastLit && litCount < 3) {
-            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+        if (skipProg > 0.005f && litCount > mSkipLastLit) {
+            for (int di = mSkipLastLit; di < litCount && di < 3; di++) {
+                mSkipStarPop[di] = 1.0f;
+            }
+            if (litCount < 3) {
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+            }
         }
         mSkipLastLit = activeSkip ? litCount : 0;
 
@@ -4624,58 +4738,106 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             const char* skipLabel = (skipFwd != 0 || completeFlash) ? "SKIPPING" : "SKIP";
             float lblTs = 0.25f * uiScale;
             float lblW = measureUiText(skipLabel, lblTs);
-            float dotR = 4.6f * uiScale;
-            float dotStep = 14.5f * uiScale;
-            float dotsW = dotStep * 2.0f + dotR * 2.0f;
-            float padL = 13.0f * uiScale;
-            float padR = 12.0f * uiScale;
+            float starR = 6.4f * uiScale;
+            float starStep = 17.5f * uiScale;
+            float starsW = starStep * 2.0f + starR * 2.0f;
+            float padL = 13.5f * uiScale;
+            float padR = 12.5f * uiScale;
             float gap = 9.0f * uiScale;
-            float pillW = padL + lblW + gap + dotsW + padR;
-            float pillH = 28.0f * uiScale;
-            float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
-            float px1 = w - 24.0f * uiScale - cutoutInset;
-            float px0 = px1 - pillW;
-            float py0 = 26.0f * uiScale;
-            float midY = py0 + pillH * 0.5f;
+            float basePillW = padL + lblW + gap + starsW + padR;
+            float basePillH = 30.0f * uiScale;
 
-            Color rimCol = allLit ? rgba(1.0f, 0.86f, 0.28f, 0.96f) : rgba(0.32f, 0.72f, 0.96f, 0.88f);
-            Color fillCol = rgba(0.03f, 0.14f, 0.24f, 0.86f);
+            // SMG ease-out-back elastic overshoot on appear + celebratory Star-Get pulse on skip
+            float t = std::max(0.0f, std::min(1.0f, mSkipPopScale));
+            float c1 = 1.9f, c3 = c1 + 1.0f;
+            float back = 1.0f + c3 * powf(t - 1.0f, 3.0f) + c1 * powf(t - 1.0f, 2.0f);
+            float pop = (0.72f + 0.28f * back) * (1.0f + 0.14f * sinf(mSkipCompletePop * 3.14159265f));
+            float pillW = basePillW * pop;
+            float pillH = basePillH * pop;
+
+            float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * uiScale);
+            float anchorRight = w - 24.0f * uiScale - cutoutInset;
+            float anchorMidY = 26.0f * uiScale + basePillH * 0.5f;
+            float px1 = anchorRight + (pillW - basePillW) * 0.5f;
+            float px0 = px1 - pillW;
+            float py0 = anchorMidY - pillH * 0.5f;
+            float midY = anchorMidY;
+            float s = uiScale * pop;
+
+            Color rimCol = allLit ? rgba(1.0f, 0.85f, 0.22f, 0.98f) : rgba(0.32f, 0.72f, 0.96f, 0.90f);
+            Color fillCol = allLit ? rgba(0.10f, 0.14f, 0.28f, 0.88f) : rgba(0.03f, 0.14f, 0.24f, 0.86f);
             if (!drawSmgCapsule(px0, py0, px1, py0 + pillH, smg_ui::TEX_BTN_C, rimCol, fillCol, mSkipUiAlpha, true)) {
-                drawRoundRect(px0, py0, px1, py0 + pillH, pillH * 0.5f, rgba(rimCol.r, rimCol.g, rimCol.b, 0.75f * mSkipUiAlpha));
-                float in = 1.2f * uiScale;
-                drawRoundRect(px0 + in, py0 + in, px1 - in, py0 + pillH - in, pillH * 0.5f - in, rgba(0.03f, 0.14f, 0.24f, 0.86f * mSkipUiAlpha));
+                drawRoundRect(px0, py0, px1, py0 + pillH, pillH * 0.5f, rgba(rimCol.r, rimCol.g, rimCol.b, 0.78f * mSkipUiAlpha));
+                float in = 1.2f * s;
+                drawRoundRect(px0 + in, py0 + in, px1 - in, py0 + pillH - in, pillH * 0.5f - in,
+                              rgba(fillCol.r, fillCol.g, fillCol.b, 0.88f * mSkipUiAlpha));
+            }
+            // Sweeping Wii PicShine reflection across capsule when skipping completes
+            if (mSkipCompletePop > 0.01f) {
+                drawPillShine(px0, py0, pillW, pillH, 1.0f - mSkipCompletePop, mSkipUiAlpha * 1.15f);
             }
 
-            drawText(skipLabel, px0 + padL, py0 + 18.8f * uiScale, lblTs,
-                     allLit ? rgba(1.0f, 0.96f, 0.72f, mSkipUiAlpha) : rgba(0.88f, 0.95f, 1.0f, mSkipUiAlpha), 0);
+            drawShadowText(skipLabel, px0 + padL * pop, py0 + 20.0f * s, lblTs * pop,
+                           allLit ? rgba(1.0f, 0.96f, 0.70f, mSkipUiAlpha) : rgba(0.92f, 0.97f, 1.0f, mSkipUiAlpha),
+                           0, 1.0f * s, 0.62f);
 
-            float firstDotX = px0 + padL + lblW + gap + dotR;
+            float firstStarX = px0 + (padL + lblW + gap + starR) * pop;
             for (int di = 0; di < 3; di++) {
-                float dx = firstDotX + di * dotStep;
+                float sx = firstStarX + di * (starStep * pop);
+                float sy = midY;
                 bool isLit = (di < litCount);
-                // Smooth fill fraction within the currently-active second (0..1)
-                float secFrac = 0.0f;
-                if (!allLit && skipProg > 0.0f) {
-                    secFrac = std::max(0.0f, std::min(1.0f, skipProg * 3.0f - (float)di));
+                float secFrac = (!allLit && skipProg > 0.0f) ? std::max(0.0f, std::min(1.0f, skipProg * 3.0f - (float)di)) : 0.0f;
+                float sp = mSkipStarPop[di]; // 1 -> 0 over ~0.38s
+                float e = 1.0f - sp;         // 0 -> 1
+
+                if (allLit) {
+                    // Playful out-of-phase Star-Get bob & gentle sway
+                    sy += sinf(uiClock * 7.5f + (float)di * 1.4f) * (1.8f * s);
                 }
 
-                // Unlit socket + crisp ring
-                drawCircle(dx, midY, dotR, rgba(0.02f, 0.09f, 0.18f, 0.85f * mSkipUiAlpha));
-                drawRing(dx, midY, dotR, 0.76f,
-                         isLit ? (allLit ? rgba(1.0f, 0.86f, 0.26f, mSkipUiAlpha) : rgba(0.36f, 0.88f, 1.0f, mSkipUiAlpha))
-                               : rgba(0.45f, 0.70f, 0.90f, 0.48f * mSkipUiAlpha));
+                // Uncollected Power Star recessed slot
+                drawStar(sx, sy, starR * pop * 1.14f, rgba(0.02f, 0.08f, 0.18f, 0.86f * mSkipUiAlpha), 0.0f);
+                drawStar(sx, sy, starR * pop * 0.96f, rgba(0.32f, 0.62f, 0.86f, 0.42f * mSkipUiAlpha), 0.0f);
+                drawStar(sx, sy, starR * pop * 0.68f, rgba(0.03f, 0.14f, 0.26f, 0.92f * mSkipUiAlpha), 0.0f);
 
                 if (isLit) {
-                    // Glowing lit orb (bright cyan, turning golden when all 3 complete)
-                    Color halo = allLit ? rgba(1.0f, 0.82f, 0.22f, 0.55f * mSkipUiAlpha)
-                                        : rgba(0.28f, 0.84f, 1.0f, 0.50f * mSkipUiAlpha);
-                    drawCircle(dx, midY, dotR * 1.38f, halo);
-                    drawCircle(dx, midY, dotR * 0.78f,
-                               allLit ? rgba(1.0f, 0.96f, 0.72f, mSkipUiAlpha) : rgba(0.88f, 0.98f, 1.0f, mSkipUiAlpha));
+                    // Spin-in + elastic overshoot pop!
+                    float bounce = (sp > 0.0f) ? (1.0f + 0.52f * sinf(e * 3.14159265f) * (1.0f - 0.30f * e)) : 1.0f;
+                    float rot = (sp > 0.0f) ? (-0.75f * sp * sp) : (allLit ? sinf(uiClock * 4.5f + di * 1.1f) * 0.16f : 0.0f);
+                    Color starGold = rgba(1.0f, 0.84f, 0.16f, 1.0f);
+                    Color starRim  = rgba(0.38f, 0.22f, 0.04f, 1.0f);
+                    Color starCore = rgba(1.0f, 0.98f, 0.82f, 1.0f);
+                    drawSmgMiniStar(sx, sy, starR * pop * bounce, starGold, starRim, starCore, rot, mSkipUiAlpha);
+
+                    // 4-point Cosmic Luma Sparkle burst shooting out when this star lights up!
+                    if (sp > 0.02f) {
+                        for (int k = 0; k < 4; k++) {
+                            float ang = (float)k * 1.5707963f + 0.785398f + e * 0.6f;
+                            float dist = starR * pop * (0.95f + 1.15f * e);
+                            float sr = 3.8f * s * (1.0f - e * 0.7f);
+                            float sa = (1.0f - e * e) * mSkipUiAlpha;
+                            drawSparkle(sx + cosf(ang) * dist, sy + sinf(ang) * dist, sr,
+                                        rgba(1.0f, 0.96f, 0.68f, sa), ang);
+                        }
+                    }
                 } else if (secFrac > 0.01f) {
-                    // Growing inner glow showing live progress toward lighting this indicator
-                    drawCircle(dx, midY, dotR * (0.25f + 0.52f * secFrac),
-                               rgba(0.32f, 0.82f, 1.0f, (0.25f + 0.55f * secFrac) * mSkipUiAlpha));
+                    // Charging star: softly spins & fills with glowing cyan-gold Luma energy
+                    float fillR = starR * pop * (0.30f + 0.68f * secFrac);
+                    float rot = (1.0f - secFrac) * -0.45f + sinf(uiClock * 8.0f) * 0.06f;
+                    Color chargeCol = rgba(0.38f + 0.62f * secFrac, 0.86f - 0.04f * secFrac, 1.0f - 0.78f * secFrac, 1.0f);
+                    drawCircle(sx, sy, fillR * 1.35f, rgba(chargeCol.r, chargeCol.g, chargeCol.b, 0.30f * secFrac * mSkipUiAlpha));
+                    drawStar(sx, sy, fillR, rgba(chargeCol.r, chargeCol.g, chargeCol.b, (0.45f + 0.55f * secFrac) * mSkipUiAlpha), rot);
+                }
+            }
+
+            // Extra twinkling Luma sparkles orbiting the pill when skipping triggers
+            if (allLit) {
+                for (int k = 0; k < 3; k++) {
+                    float phase = uiClock * 3.8f + k * 2.094f;
+                    float tw = 0.45f + 0.55f * sinf(phase * 2.3f);
+                    float lx = px0 + pillW * (0.20f + 0.30f * k) + cosf(phase) * 6.0f * s;
+                    float ly = py0 + (k == 1 ? -2.0f : pillH + 1.5f) * s + sinf(phase) * 2.5f * s;
+                    drawSparkle(lx, ly, 4.2f * s * tw, rgba(1.0f, 0.95f, 0.65f, 0.90f * mSkipUiAlpha * tw), phase * 0.5f);
                 }
             }
         }
