@@ -1509,7 +1509,9 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
     } else {
         port_mods_set_root("/sdcard/GalaxyData");
     }
-    if (a.dataRoot.empty()) {
+    if (!mobile_ui::get().settings().setupCompleted) {
+        mobile_ui::get().openSetupWizard();
+    } else if (a.dataRoot.empty()) {
         promptStoragePermissionIfMissing(app->activity);
         mobile_ui::get().openInstallerView(1);
         port_cooker_scan("game");
@@ -1556,8 +1558,8 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             }
         }
 
-        // Boot game once window and data are available (wait if cooker is actively writing files)
-        if (!a.gameBooted && !port_cooker_is_running()) {
+        // Boot game once window, data, and first-time setup wizard are ready (wait if cooker is actively writing files)
+        if (!a.gameBooted && !port_cooker_is_running() && !mobile_ui::get().isSetupOpen()) {
             if (a.dataRoot.empty()) {
                 a.dataRoot = findGameData(ext);
             }
@@ -1768,7 +1770,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                 mobile_ui::get().render(a.screenWidth, a.screenHeight, a.vpX, a.vpY, a.vpW, a.vpH);
                 eglSwapBuffers(a.display, a.surface);
                 nextPollTimeoutMs = 16;
-            } else if (mobile_ui::get().isSettingsOpen() || mobile_ui::get().needsRedraw()) {
+            } else if (mobile_ui::get().isSettingsOpen() || mobile_ui::get().isSetupOpen() || mobile_ui::get().needsRedraw()) {
                 mobile_ui::get().setLoadingState(false);
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 glViewport(0, 0, a.screenWidth, a.screenHeight);

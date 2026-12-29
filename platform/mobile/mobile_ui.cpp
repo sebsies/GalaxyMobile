@@ -220,7 +220,26 @@ enum UiHitKind {
     HIT_SLIDER_PAD_R_DZ,
     HIT_SLIDER_PAD_TRIG,
     HIT_VIB_SELECT,
-    HIT_VIB_TEST
+    HIT_VIB_TEST,
+    HIT_OPEN_SETUP,
+    HIT_SETUP_START,
+    HIT_SETUP_PREV,
+    HIT_SETUP_NEXT,
+    HIT_SETUP_SKIP,
+    HIT_SETUP_FINISH,
+    HIT_SETUP_GOTO,
+    HIT_SETUP_ASPECT,
+    HIT_SETUP_RES,
+    HIT_SETUP_CUTOUT,
+    HIT_SETUP_LANG,
+    HIT_SETUP_CONTROLS,
+    HIT_SETUP_PASSTHROUGH,
+    HIT_SETUP_GYRO,
+    HIT_SETUP_HAPTICS,
+    HIT_SETUP_FPS,
+    HIT_SETUP_GRANT_STORAGE,
+    HIT_SETUP_OPEN_INSTALLER,
+    HIT_SETUP_RESCAN
 };
 
 struct Color {
@@ -852,6 +871,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "graphics_preset")) graphicsPreset = std::max(0, std::min(4, (int)(val + 0.5f)));
             else if (!strcmp(key, "hd_ui_textures")) hdUiTextures = (val > 0.5f);
             else if (!strcmp(key, "show_wii_strap_splash")) showWiiStrapSplash = (val > 0.5f);
+            else if (!strcmp(key, "setup_completed")) setupCompleted = (val > 0.5f);
             else if (!strcmp(key, "mod_advanced_haptics")) modAdvancedHaptics = (val > 0.5f);
             else if (!strcmp(key, "vib_device_id")) vibDeviceId = (int)lroundf(val);
             else if (!strcmp(key, "mod_flight_everywhere")) modFlightEverywhere = (val > 0.5f);
@@ -937,6 +957,7 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "graphics_preset=%d\n", graphicsPreset);
     fprintf(f, "hd_ui_textures=%d\n", hdUiTextures ? 1 : 0);
     fprintf(f, "show_wii_strap_splash=%d\n", showWiiStrapSplash ? 1 : 0);
+    fprintf(f, "setup_completed=%d\n", setupCompleted ? 1 : 0);
     fprintf(f, "mod_advanced_haptics=%d\n", modAdvancedHaptics ? 1 : 0);
     fprintf(f, "vib_device_id=%d\n", vibDeviceId);
     fprintf(f, "vib_device_name=%s\n", vibDeviceName);
@@ -1021,6 +1042,9 @@ bool UIOverlay::needsRedraw() {
         return true;
     }
     if (mIsLoading || mLoadingFade > 0.01f) {
+        return true;
+    }
+    if (mSetupOpen || mSetupFade > 0.01f) {
         return true;
     }
     if (mSettingsOpen && mInstallerMode != 0) {
@@ -1201,7 +1225,116 @@ void UIOverlay::notifyGamepadInputLabel(const char* label) {
     }
 }
 
+void UIOverlay::spawnSetupBurst(float x, float y, int count, bool gold) {
+    if (mSetupRipples.size() < 12) {
+        SetupRipple rp{};
+        rp.x = x;
+        rp.y = y;
+        rp.age = 0.0f;
+        rp.maxAge = 0.65f;
+        if (gold || !mPlusEdition) {
+            rp.r = 1.0f; rp.g = 0.87f; rp.b = 0.36f;
+        } else {
+            rp.r = 0.42f; rp.g = 0.90f; rp.b = 1.0f;
+        }
+        mSetupRipples.push_back(rp);
+    }
+    for (int i = 0; i < count && mSetupSparks.size() < 64; i++) {
+        float ang = (float)i * (6.2831853f / (float)std::max(1, count)) + mSetupTime * 1.7f;
+        float spd = 55.0f + (float)((i * 37) % 5) * 28.0f;
+        SetupSpark sp{};
+        sp.x = x;
+        sp.y = y;
+        sp.vx = cosf(ang) * spd;
+        sp.vy = sinf(ang) * spd;
+        sp.size = 5.5f + (float)(i % 3) * 2.5f;
+        sp.rot = ang;
+        sp.vrot = (i % 2 == 0) ? 2.6f : -2.6f;
+        sp.age = 0.0f;
+        sp.maxAge = 0.55f + (float)(i % 3) * 0.16f;
+        if (gold || (i % 2 == 0 && !mPlusEdition)) {
+            sp.r = 1.0f; sp.g = 0.92f; sp.b = 0.46f;
+        } else if (mPlusEdition) {
+            if (i % 3 == 0) { sp.r = 0.40f; sp.g = 0.92f; sp.b = 1.0f; }
+            else if (i % 3 == 1) { sp.r = 0.96f; sp.g = 0.48f; sp.b = 0.78f; }
+            else { sp.r = 0.72f; sp.g = 0.76f; sp.b = 1.0f; }
+        } else {
+            sp.r = 0.62f; sp.g = 0.88f; sp.b = 1.0f;
+        }
+        mSetupSparks.push_back(sp);
+    }
+}
+
+void UIOverlay::gotoSetupStep(int step) {
+    int clamped = std::max(0, std::min(3, step));
+    if (clamped == mSetupStep) return;
+    mSetupSlideDir = (clamped > mSetupStep) ? 1 : -1;
+    mSetupStep = clamped;
+    mSetupSlideAnim = 0.0f;
+    mSetupStarPop[clamped] = 1.0f;
+    if (clamped == 3) {
+        mLastStatusProbeNs = 0;
+        mLastCookerPollNs = 0;
+    }
+    mDirty = true;
+}
+
+void UIOverlay::openSetupWizard() {
+    mSettingsOpen = false;
+    mWarpMenuOpen = false;
+    mPadMapOpen = false;
+    mInstallerMode = 0;
+    mReturnToSetupAfterInstaller = false;
+    mSetupOpen = true;
+    mSetupStep = 0;
+    mSetupSlideDir = 1;
+    mSetupSlideAnim = 0.0f;
+    if (mSetupFade < 0.01f) mSetupFade = 1.0f;
+    mSetupStarPop[0] = 1.0f;
+    mSetupStarPop[1] = mSetupStarPop[2] = mSetupStarPop[3] = 0.0f;
+    mSetupRipples.clear();
+    mSetupSparks.clear();
+    mLastStatusProbeNs = 0;
+    mLastCookerPollNs = 0;
+    mobile_haptics::refreshDevices();
+    port_play_ui_se(PORT_UI_SE_OPEN);
+    mDirty = true;
+}
+
+void UIOverlay::finishSetupWizard() {
+    mSettings.setupCompleted = true;
+    if (!mSavePath.empty()) {
+        mSettings.save(mSavePath);
+    }
+    mReturnToSetupAfterInstaller = false;
+    mSetupOpen = false;
+    mSuppressTouchUntilUp = true;
+    port_play_ui_se(PORT_UI_SE_WARP);
+    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+    if (!port_has_game_data()) {
+        openInstallerView(1);
+        port_cooker_scan("game");
+    }
+    mDirty = true;
+}
+
 bool UIOverlay::handleBackButton() {
+    if (mSetupOpen) {
+        if (mSetupStep > 0) {
+            gotoSetupStep(mSetupStep - 1);
+            port_play_ui_se(PORT_UI_SE_CANCEL);
+            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+            return true;
+        }
+        if (mSettings.setupCompleted) {
+            mSetupOpen = false;
+            port_play_ui_se(PORT_UI_SE_CANCEL);
+            mDirty = true;
+            return true;
+        }
+        // First-time setup: swallow back button so the user doesn't accidentally exit
+        return true;
+    }
     if (mEditLayoutMode) {
         mEditLayoutMode = false;
         mDraggingCluster = 0;
@@ -1236,6 +1369,20 @@ bool UIOverlay::handleBackButton() {
             return true;
         }
         if (mInstallerMode != 0) {
+            if (mReturnToSetupAfterInstaller) {
+                mReturnToSetupAfterInstaller = false;
+                mInstallerMode = 0;
+                mSettingsOpen = false;
+                mSetupOpen = true;
+                mSetupStep = 3;
+                mSetupFade = 1.0f;
+                mSetupSlideAnim = 1.0f;
+                mLastStatusProbeNs = 0;
+                mLastCookerPollNs = 0;
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mDirty = true;
+                return true;
+            }
             mInstallerMode = 0;
             mDrawerScrollY = 0.0f;
             mDrawerScrollTarget = 0.0f;
@@ -1940,6 +2087,170 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
         return true;
     }
 
+    // ---------------------------------------------------------
+    // First-Time Animated & Interactive Setup Wizard Touch Input
+    // ---------------------------------------------------------
+    if (mSetupOpen) {
+        if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+            float px = getTouchX(pointerIndex);
+            float py = AMotionEvent_getY(event, pointerIndex);
+            bool hitBtn = false;
+            for (int i = (int)mSetupHits.size() - 1; i >= 0; i--) {
+                const UiHitbox& hb = mSetupHits[i];
+                if (px >= hb.x0 && px <= hb.x1 && py >= hb.y0 && py <= hb.y1) {
+                    hitBtn = true;
+                    bool saveNow = false;
+                    switch (hb.kind) {
+                    case HIT_SETUP_START:
+                        spawnSetupBurst(px, py, 14, true);
+                        gotoSetupStep(1);
+                        port_play_ui_se(PORT_UI_SE_DECIDE);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_PREV:
+                        spawnSetupBurst(px, py, 6, false);
+                        gotoSetupStep(mSetupStep - 1);
+                        port_play_ui_se(PORT_UI_SE_CANCEL);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_NEXT:
+                        spawnSetupBurst(px, py, 10, true);
+                        gotoSetupStep(mSetupStep + 1);
+                        port_play_ui_se(PORT_UI_SE_DECIDE);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_GOTO:
+                        spawnSetupBurst(px, py, 8, hb.arg0 >= mSetupStep);
+                        gotoSetupStep(hb.arg0);
+                        port_play_ui_se(PORT_UI_SE_TAB);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_SKIP:
+                        spawnSetupBurst(px, py, 10, false);
+                        if (mCachedHasData) {
+                            finishSetupWizard();
+                        } else {
+                            gotoSetupStep(3);
+                            port_play_ui_se(PORT_UI_SE_TAB);
+                            mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        }
+                        break;
+                    case HIT_SETUP_FINISH:
+                        spawnSetupBurst(px, py, 20, true);
+                        finishSetupWizard();
+                        break;
+                    case HIT_SETUP_ASPECT:
+                        mSettings.aspectMode = std::max(0, std::min(2, hb.arg0));
+                        mSettings.fullscreen = (mSettings.aspectMode == 2);
+                        spawnSetupBurst(px, py, 6, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_RES:
+                        mSettings.graphicsPreset = std::max(0, std::min(4, hb.arg0));
+                        spawnSetupBurst(px, py, 6, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_CUTOUT:
+                        mSettings.showCameraCutout = !mSettings.showCameraCutout;
+                        port_set_camera_cutout(mSettings.showCameraCutout ? 1 : 0);
+                        spawnSetupBurst(px, py, 5, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_LANG: {
+                        int delta = (hb.arg0 < 0) ? -1 : 1;
+                        mSettings.languageIndex = (mSettings.languageIndex + delta + 7) % 7;
+                        port_set_game_language(mSettings.languageIndex);
+                        spawnSetupBurst(px, py, 6, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    }
+                    case HIT_SETUP_CONTROLS:
+                        mSettings.showControls = !mSettings.showControls;
+                        spawnSetupBurst(px, py, 5, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_PASSTHROUGH:
+                        mSettings.pointerPassthroughControls = !mSettings.pointerPassthroughControls;
+                        spawnSetupBurst(px, py, 5, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_GYRO:
+                        mSettings.gyroTilt = (hb.arg0 != 0);
+                        spawnSetupBurst(px, py, 5, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_HAPTICS:
+                        mSettings.modAdvancedHaptics = !mSettings.modAdvancedHaptics;
+                        spawnSetupBurst(px, py, 7, true);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        if (mSettings.modAdvancedHaptics) mobile_haptics::triggerTest();
+                        else mobile_haptics::cancel();
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_FPS:
+                        mSettings.showFpsCounter = !mSettings.showFpsCounter;
+                        spawnSetupBurst(px, py, 5, false);
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        saveNow = true;
+                        break;
+                    case HIT_SETUP_GRANT_STORAGE:
+                        spawnSetupBurst(px, py, 8, false);
+                        port_cooker_pick("grant_storage");
+                        mLastCookerPollNs = 0;
+                        port_play_ui_se(PORT_UI_SE_DECIDE);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_OPEN_INSTALLER:
+                        mSettings.setupCompleted = true;
+                        if (!mSavePath.empty()) mSettings.save(mSavePath);
+                        mReturnToSetupAfterInstaller = true;
+                        mSetupOpen = false;
+                        mSetupFade = 0.0f;
+                        openInstallerView(1);
+                        port_cooker_scan("game");
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    case HIT_SETUP_RESCAN:
+                        spawnSetupBurst(px, py, 8, false);
+                        mLastStatusProbeNs = 0;
+                        mLastCookerPollNs = 0;
+                        port_cooker_scan("game");
+                        port_play_ui_se(PORT_UI_SE_TICK);
+                        mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                        break;
+                    default: break;
+                    }
+                    if (saveNow && !mSavePath.empty()) {
+                        mSettings.save(mSavePath);
+                    }
+                    break;
+                }
+            }
+            if (!hitBtn) {
+                // Interactive cosmic ripple + sparkle burst when tapping the starry sky or logo!
+                spawnSetupBurst(px, py, 8, false);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+            }
+            mDirty = true;
+        }
+        return true;
+    }
+
     // Settings buttons belong strictly on Title Screen & Pause Menu (NEVER floating during active gameplay!)
     if (mSettingsOpen || mDrawerAnim >= 0.15f) {
         if (mSkipTouchHeld) {
@@ -2212,6 +2523,9 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 port_open_url("https://github.com/sebsies/GalaxyMobile/releases/latest");
                 port_play_ui_se(PORT_UI_SE_DECIDE);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                return;
+            case HIT_OPEN_SETUP:
+                openSetupWizard();
                 return;
             case HIT_TAB:
                 if (hb.arg0 != mSettingsTab) {
@@ -2797,6 +3111,20 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 saveNow = true;
                 break;
             case HIT_INST_BACK:
+                if (mReturnToSetupAfterInstaller) {
+                    mReturnToSetupAfterInstaller = false;
+                    mInstallerMode = 0;
+                    mSettingsOpen = false;
+                    mSetupOpen = true;
+                    mSetupStep = 3;
+                    mSetupFade = 1.0f;
+                    mSetupSlideAnim = 1.0f;
+                    mLastStatusProbeNs = 0;
+                    mLastCookerPollNs = 0;
+                    port_play_ui_se(PORT_UI_SE_CANCEL);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                    break;
+                }
                 mInstallerMode = 0;
                 mDrawerScrollY = 0.0f;
                 mDrawerScrollTarget = 0.0f;
@@ -3404,6 +3732,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
 
 void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int vpH) {
     mSettingsHits.clear();
+    mSetupHits.clear();
     if (!init()) return;
     if (vpW <= 0 || vpH <= 0) {
         vpX = 0;
@@ -3492,7 +3821,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     int numTabs = mPlusEdition ? 5 : 3;
     if (mSettingsTab < 0 || mSettingsTab >= numTabs) mSettingsTab = 0;
 
-    if (mSettingsOpen && (mInstallerMode != 0 || mSettingsTab == (numTabs - 1) || (mPlusEdition && mSettingsTab == 2))) {
+    if ((mSettingsOpen && (mInstallerMode != 0 || mSettingsTab == (numTabs - 1) || (mPlusEdition && mSettingsTab == 2))) ||
+        mSetupOpen) {
         if (mLastStatusProbeNs == 0 || (now - mLastStatusProbeNs) >= 2000000000LL) {
             mCachedHasSave = (port_has_save_data() != 0);
             port_mods_reload();
@@ -3506,7 +3836,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
     PortCookerStatus cookSt{};
     bool hasCookerStatus = false;
-    if (mSettingsOpen && mInstallerMode != 0) {
+    if ((mSettingsOpen && mInstallerMode != 0) || mSetupOpen) {
         hasCookerStatus = (port_cooker_get_status(&cookSt) != 0);
         if (strcmp(cookSt.state, "running") == 0 || strcmp(cookSt.state, "inspecting") == 0) {
             mDirty = true;
@@ -5177,20 +5507,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         }
     }
 
-    if (mLoadingFade > 0.01f) {
-        float la = std::max(0.0f, std::min(1.0f, mLoadingFade));
-        float t = mLoadingTime;
-
-        // 1. Minimal pure black backdrop
-        addGradRect(0.0f, 0.0f, w, h, rgba(0.0f, 0.0f, 0.0f, la), rgba(0.0f, 0.0f, 0.0f, la));
-
-        // 2. Exact newest GalaxyMobile logo star (from ic_launcher_foreground.xml / icon.png)
-        //    rotating smoothly inside its iconic tilted 3D orbital ring in the bottom-right corner.
-        const float starR = 44.0f * uiScale;
-        const float sUnit = starR / 28.0f; // maps 108dp vector coords (radius ~28) cleanly to pixels
-        const float cx = w - 78.0f * uiScale;
-        const float cy = h - 72.0f * uiScale;
-        const float rot = t * 1.35f; // smooth continuous clockwise star rotation
+    // Reusable exact newest GalaxyMobile vector logo star + 3D tilted orbital ring
+    // (100% procedural from ic_launcher_foreground.xml — requires zero game assets!)
+    auto drawLogoStar = [&](float cx, float cy, float starR, float rot, float la) {
+        const float sUnit = starR / 28.0f;
         const float ca = cosf(rot), sa = sinf(rot);
 
         auto pushGradTri = [&](float x0, float y0, const Color& c0,
@@ -5208,7 +5528,6 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         auto lerpC = [](const Color& a, const Color& b, float u) -> Color {
             return { a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, a.a + (b.a - a.a) * u };
         };
-        // Transform star-local (vector coords centered at 54,55.5) with rotation
         auto xformStar = [&](float vx, float vy, float& ox, float& oy) {
             float lx = (vx - 54.0f) * sUnit;
             float ly = (vy - 55.5f) * sUnit;
@@ -5216,12 +5535,12 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             oy = cy + lx * sa + ly * ca;
         };
 
-        // Soft golden halo matching the icon background glow
-        drawCircle(cx, cy, starR * 1.18f, hexC(0xFDE047, 0.16f));
-        drawCircle(cx, cy, starR * 0.85f, hexC(0xF59E0B, 0.08f));
+        // Soft halo matching the icon background glow
+        drawCircle(cx, cy, starR * 1.18f, mPlusEdition ? hexC(0x67E8F9, 0.16f) : hexC(0xFDE047, 0.16f));
+        drawCircle(cx, cy, starR * 0.85f, mPlusEdition ? hexC(0x818CF8, 0.10f) : hexC(0xF59E0B, 0.08f));
 
-        // Exact tilted 3D orbital ring helper (from ic_launcher_foreground.xml: rx=28.5, ry=9.2, tilt=-24°)
-        const float ringTilt = -0.418879f; // -24 deg
+        // Exact tilted 3D orbital ring (rx=28.5, ry=9.2, tilt=-24°)
+        const float ringTilt = -0.418879f;
         const float rtc = cosf(ringTilt), rts = sinf(ringTilt);
         const float rOuterX = 28.8f * sUnit, rOuterY = 9.4f * sUnit;
         const float rInnerX = 25.0f * sUnit, rInnerY = 6.7f * sUnit;
@@ -5262,7 +5581,6 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 Color c1 = ringGrad(u1, front);
                 pushGradTri(ox0, oy0, c0, ox1, oy1, c1, ix1, iy1, c1);
                 pushGradTri(ox0, oy0, c0, ix1, iy1, c1, ix0, iy0, c0);
-                // Crisp specular highlight ridge along the front arc
                 if (front) {
                     float hx0, hy0, hx1, hy1, hix0, hiy0, hix1, hiy1;
                     rpt(a0, rInnerX + (rOuterX - rInnerX) * 0.88f, rInnerY + (rOuterY - rInnerY) * 0.88f, hx0, hy0);
@@ -5276,11 +5594,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             }
         };
 
-        // Back half of the orbital ring (behind the star)
         emitRingHalf(3.14159265f, 6.28318530f, false);
 
-        // Exact rounded 5-point logo star control points from ic_launcher_foreground.xml
-        // Each facet is a fan from center (54,55.5) over its exact quadratic Bezier tip & valley arcs!
         struct FacetDef { float sx, sy, c1x, c1y, mx, my, c2x, c2y, ex, ey; uint32_t colIn, colOut; };
         static const FacetDef kFacets[10] = {
             { 54.00f,36.25f, 54.66f,36.25f, 55.33f,37.59f, 59.19f,45.42f, 59.19f,45.42f, 0xFFFCE5, 0xFFD863 },
@@ -5294,7 +5609,6 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             { 35.69f,49.55f, 35.89f,48.92f, 37.38f,48.70f, 46.02f,47.45f, 47.68f,46.80f, 0xFFF3AE, 0xF7BC37 },
             { 47.68f,46.80f, 48.38f,46.29f, 48.81f,45.42f, 52.67f,37.59f, 54.00f,36.25f, 0xFFFFFF, 0xFFE885 },
         };
-        // Exact closed rounded boundary points (10 quadratic corners sampled cleanly)
         struct QuadSeg { float p0x, p0y, cx, cy, p1x, p1y; };
         static const QuadSeg kRimSegs[10] = {
             { 52.67f,37.59f, 54.00f,34.90f, 55.33f,37.59f },
@@ -5329,12 +5643,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             pushGradTri(cx, cy, cCenter, ax, ay, cEdge, bx, by, cEdge);
         };
 
-        // Subtle crisp rounded star base (fills seams cleanly)
         Color rimWhite = hexC(0xFFF6C2, 0.92f);
         for (int i = 0; i < 10; i++) {
             const QuadSeg& qs = kRimSegs[i];
             const QuadSeg& qn = kRimSegs[(i + 1) % 10];
-            // Expand slightly for a crisp bevel border
             auto expPt = [](float vx, float vy, float& ox, float& oy) {
                 ox = 54.0f + (vx - 54.0f) * 1.035f;
                 oy = 55.5f + (vy - 55.5f) * 1.035f;
@@ -5348,14 +5660,12 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             emitLineFan(rs.p1x, rs.p1y, n0x, n0y, rimWhite, rimWhite);
         }
 
-        // Exact 10 radiant linear-gradient facets
         for (int i = 0; i < 10; i++) {
             const FacetDef& fd = kFacets[i];
             const QuadSeg& qs = kRimSegs[i];
             const QuadSeg& qn = kRimSegs[(i + 1) % 10];
             Color cIn  = hexC(fd.colIn,  1.0f);
             Color cOut = hexC(fd.colOut, 1.0f);
-            // Second half of rounded corner i -> edge -> first half of rounded corner i+1
             auto qMid = [](const QuadSeg& q, bool firstHalf) -> QuadSeg {
                 float mx = 0.25f * q.p0x + 0.5f * q.cx + 0.25f * q.p1x;
                 float my = 0.25f * q.p0y + 0.5f * q.cy + 0.25f * q.p1y;
@@ -5369,7 +5679,6 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             emitQuadFan(hB, cIn, cOut, 4);
         }
 
-        // Exact vertical dark-navy oval eyes + crisp white specular highlights (rotated with star)
         auto drawStarEllipse = [&](float ecx, float ecy, float rx, float ry, const Color& col) {
             float ccx, ccy;
             xformStar(ecx, ecy, ccx, ccy);
@@ -5390,8 +5699,13 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         drawStarEllipse(50.44f, 53.62f, 0.54f, 0.92f, glintCol);
         drawStarEllipse(56.54f, 53.62f, 0.54f, 0.92f, glintCol);
 
-        // Front half of the orbital ring (in front of the star!)
         emitRingHalf(0.0f, 3.14159265f, true);
+    };
+
+    if (mLoadingFade > 0.01f && !mSetupOpen) {
+        float la = std::max(0.0f, std::min(1.0f, mLoadingFade));
+        addGradRect(0.0f, 0.0f, w, h, rgba(0.0f, 0.0f, 0.0f, la), rgba(0.0f, 0.0f, 0.0f, la));
+        drawLogoStar(w - 78.0f * uiScale, h - 72.0f * uiScale, 44.0f * uiScale, mLoadingTime * 1.35f, la);
     }
 
     // -------------------------------------------------------------
@@ -6114,11 +6428,12 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowDualAction(y2 + rowH, true, mCachedHasSave ? "Save Data (Active)" : "Save Data (None)",
                                       "Export", false, HIT_EXPORT_SAVE, "Import", HIT_IMPORT_SAVE);
 
-                    float y3 = beginGroup("About & Support", 3 * rowH);
+                    float y3 = beginGroup("About & Support", 4 * rowH);
                     drawRowAction(y3 + 0 * rowH, false, mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta",
                                   "Check GitHub for the latest release", "Updates", true, HIT_CHECK_UPDATES, 0, 116.0f);
-                    drawRowAction(y3 + 1 * rowH, true, "Support Development", "Donate on Ko-fi", "Ko-fi", false, HIT_DONATE, 0, 100.0f);
-                    drawRowAction(y3 + 2 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
+                    drawRowAction(y3 + 1 * rowH, true, "Setup Wizard", "Replay the animated welcome setup", "Replay", false, HIT_OPEN_SETUP, 0, 110.0f);
+                    drawRowAction(y3 + 2 * rowH, true, "Support Development", "Donate on Ko-fi", "Ko-fi", false, HIT_DONATE, 0, 100.0f);
+                    drawRowAction(y3 + 3 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
                 }
             } else {
                 // ---------- Integrated Game Setup (1) & Mod Studio (2) ----------
@@ -6415,6 +6730,459 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         } else {
             const char* foot = mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta";
             drawText(foot, w * 0.5f, botY + botBarH * 0.5f + 6.5f * uiScale, 0.36f * uiScale, rgba(0.88f, 0.96f, 1.0f, 0.90f * oa), 1);
+        }
+    }
+
+    // -------------------------------------------------------------
+    // Animated & Interactive First-Time Setup Wizard
+    // (100% procedural cosmic SMG atmosphere — works cleanly before game files exist!)
+    // -------------------------------------------------------------
+    {
+        float tgtSetup = mSetupOpen ? 1.0f : 0.0f;
+        if (mSetupOpen) {
+            mSetupFade += (1.0f - mSetupFade) * (1.0f - expf(-12.0f * dt));
+            if (mSetupFade > 0.995f) mSetupFade = 1.0f;
+            mSetupTime += dt;
+            mSetupSlideAnim += (1.0f - mSetupSlideAnim) * (1.0f - expf(-11.0f * dt));
+            if (mSetupSlideAnim > 0.995f) mSetupSlideAnim = 1.0f;
+            for (int si = 0; si < 4; si++) {
+                if (mSetupStarPop[si] > 0.0f) {
+                    mSetupStarPop[si] = std::max(0.0f, mSetupStarPop[si] - dt * 2.2f);
+                }
+            }
+            for (size_t i = 0; i < mSetupRipples.size(); ) {
+                mSetupRipples[i].age += dt;
+                if (mSetupRipples[i].age >= mSetupRipples[i].maxAge) {
+                    mSetupRipples.erase(mSetupRipples.begin() + (ptrdiff_t)i);
+                } else {
+                    i++;
+                }
+            }
+            for (size_t i = 0; i < mSetupSparks.size(); ) {
+                auto& sp = mSetupSparks[i];
+                sp.age += dt;
+                sp.x += sp.vx * dt;
+                sp.y += sp.vy * dt;
+                sp.vx *= expf(-2.6f * dt);
+                sp.vy *= expf(-2.6f * dt);
+                sp.rot += sp.vrot * dt;
+                if (sp.age >= sp.maxAge) {
+                    mSetupSparks.erase(mSetupSparks.begin() + (ptrdiff_t)i);
+                } else {
+                    i++;
+                }
+            }
+            mDirty = true;
+        } else if (mSetupFade > 0.005f) {
+            mSetupFade += (tgtSetup - mSetupFade) * (1.0f - expf(-9.0f * dt));
+            if (mSetupFade < 0.01f) mSetupFade = 0.0f;
+            mSetupTime += dt;
+            mDirty = true;
+        }
+    }
+
+    if (mSetupFade > 0.01f) {
+        float sa = std::max(0.0f, std::min(1.0f, mSetupFade));
+        float t = mSetupTime;
+        auto scA = [&](Color c) { c.a *= sa; return c; };
+        auto pushSetupHit = [&](float x0, float y0, float x1, float y1, int kind, int arg0 = 0) {
+            if (mSetupOpen && x1 > x0 && y1 > y0) {
+                mSetupHits.push_back({x0, y0, x1, y1, kind, arg0, 0, 0.0f, 0.0f, true});
+            }
+        };
+
+        // 1. Deep cosmic night-sky gradient backdrop
+        if (mPlusEdition) {
+            addGradRect(0.0f, 0.0f, w, h,
+                        scA(rgba(0.020f, 0.035f, 0.115f, 1.0f)),
+                        scA(rgba(0.075f, 0.055f, 0.195f, 1.0f)));
+        } else {
+            addGradRect(0.0f, 0.0f, w, h,
+                        scA(rgba(0.016f, 0.032f, 0.105f, 1.0f)),
+                        scA(rgba(0.055f, 0.105f, 0.235f, 1.0f)));
+        }
+
+        // Soft drifting cosmic nebula glows
+        float neb1X = w * (0.22f + 0.04f * sinf(t * 0.28f));
+        float neb1Y = h * (0.28f + 0.05f * cosf(t * 0.23f));
+        float neb2X = w * (0.78f + 0.04f * cosf(t * 0.21f));
+        float neb2Y = h * (0.74f + 0.05f * sinf(t * 0.26f));
+        drawCircle(neb1X, neb1Y, h * 0.42f, scA(mPlusEdition ? rgba(0.18f, 0.72f, 0.96f, 0.10f) : rgba(0.16f, 0.56f, 0.96f, 0.11f)));
+        drawCircle(neb2X, neb2Y, h * 0.46f, scA(mPlusEdition ? rgba(0.88f, 0.28f, 0.66f, 0.10f) : rgba(0.98f, 0.72f, 0.18f, 0.09f)));
+        drawCircle(w * 0.5f, h * 0.42f, h * 0.36f, scA(mPlusEdition ? rgba(0.42f, 0.34f, 0.92f, 0.09f) : rgba(0.12f, 0.36f, 0.76f, 0.10f)));
+
+        // 2. Multi-layer parallax twinkling starfield & Luma sparkles
+        for (int i = 0; i < 54; i++) {
+            float h1 = fmodf(sinf((float)(i + 1) * 12.9898f) * 43758.5453f, 1.0f);
+            float h2 = fmodf(sinf((float)(i + 1) * 78.2330f) * 24634.6345f, 1.0f);
+            if (h1 < 0.0f) h1 += 1.0f;
+            if (h2 < 0.0f) h2 += 1.0f;
+            int layer = i % 3;
+            float speed = (layer == 0) ? 3.5f : (layer == 1 ? 8.0f : 14.0f);
+            float sx = fmodf(h1 * w + t * speed + w, w);
+            float sy = h2 * h + sinf(t * (0.4f + layer * 0.25f) + (float)i) * (3.0f * uiScale);
+            float tw = 0.45f + 0.55f * sinf(t * (1.8f + (i % 5) * 0.55f) + (float)i * 1.9f);
+            float sr = ((layer == 0) ? 1.4f : (layer == 1 ? 2.1f : 2.9f)) * uiScale;
+            Color stCol;
+            if (i % 7 == 0) stCol = mPlusEdition ? rgba(0.62f, 0.94f, 1.0f, 0.88f * tw) : rgba(1.0f, 0.92f, 0.55f, 0.88f * tw);
+            else if (i % 11 == 0) stCol = mPlusEdition ? rgba(0.98f, 0.62f, 0.84f, 0.82f * tw) : rgba(0.66f, 0.88f, 1.0f, 0.82f * tw);
+            else stCol = rgba(0.94f, 0.97f, 1.0f, (0.30f + 0.55f * tw));
+
+            if (i % 6 == 0) {
+                drawSparkle(sx, sy, sr * 2.2f * (0.8f + 0.25f * tw), scA(stCol), t * 0.35f + (float)i);
+            } else {
+                drawCircle(sx, sy, sr, scA(stCol));
+            }
+        }
+
+        // Accent palette tailored per edition
+        const Color cAccent     = mPlusEdition ? rgba(0.28f, 0.82f, 1.0f, 1.0f)  : rgba(1.0f, 0.82f, 0.24f, 1.0f);
+        const Color cAccentRim  = mPlusEdition ? rgba(0.40f, 0.88f, 1.0f, 0.95f) : rgba(0.0f, 0.66f, 1.0f, 0.95f);
+        const Color cPriFill    = mPlusEdition ? rgba(0.32f, 0.42f, 0.95f, 1.0f) : rgba(0.0f, 0.58f, 0.96f, 1.0f);
+        const Color cPriRim     = mPlusEdition ? rgba(0.55f, 0.92f, 1.0f, 1.0f)  : rgba(0.46f, 0.88f, 1.0f, 1.0f);
+        const Color cCardBg     = rgba(0.055f, 0.115f, 0.240f, 0.84f);
+        const Color cCardRim    = mPlusEdition ? rgba(0.42f, 0.82f, 1.0f, 0.72f) : rgba(0.32f, 0.74f, 1.0f, 0.68f);
+        const Color cDivider    = scA(rgba(0.60f, 0.82f, 1.0f, 0.20f));
+        const Color cWhite      = scA(rgba(0.98f, 0.99f, 1.0f, 1.0f));
+        const Color cSub        = scA(rgba(0.76f, 0.86f, 0.98f, 0.92f));
+        const Color cDarkInk    = scA(rgba(0.10f, 0.14f, 0.22f, 1.0f));
+        const Color cGold       = rgba(1.0f, 0.84f, 0.24f, 1.0f);
+        const Color cOkGreen    = rgba(0.26f, 0.88f, 0.54f, 1.0f);
+
+        auto drawSetupPill = [&](float x0, float y0, float x1, float y1, const char* label, bool active,
+                                 const Color& actFill, const Color& actRim, float txtScale = 0.34f, bool darkText = false) {
+            float rad = (y1 - y0) * 0.5f;
+            Color rim = active ? actRim : rgba(0.48f, 0.70f, 0.94f, 0.48f);
+            Color fill = active ? actFill : rgba(0.09f, 0.17f, 0.32f, 0.82f);
+            drawRoundRect(x0, y0 + 2.5f * uiScale, x1, y1 + 2.5f * uiScale, rad, scA(rgba(0.0f, 0.0f, 0.0f, 0.26f)));
+            drawRoundRect(x0 - 1.5f * uiScale, y0 - 1.5f * uiScale, x1 + 1.5f * uiScale, y1 + 1.5f * uiScale, rad + 1.5f * uiScale, scA(rim));
+            drawRoundRect(x0, y0, x1, y1, rad, scA(fill));
+            // Classic Wii glossy top highlight band
+            drawRoundRect(x0 + 5.0f * uiScale, y0 + 2.5f * uiScale, x1 - 5.0f * uiScale, (y0 + y1) * 0.5f - 1.0f * uiScale,
+                          rad * 0.6f, scA(rgba(1.0f, 1.0f, 1.0f, active ? 0.28f : 0.10f)));
+            Color tc = (active && darkText) ? cDarkInk : (active ? cWhite : cSub);
+            drawText(label, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f + 5.5f * uiScale, txtScale * uiScale, tc, 1);
+        };
+
+        auto drawSetupCard = [&](float x0, float y0, float x1, float y1) {
+            float rad = 20.0f * uiScale;
+            drawRoundRect(x0, y0 + 6.0f * uiScale, x1, y1 + 6.0f * uiScale, rad, scA(rgba(0.0f, 0.0f, 0.0f, 0.34f)));
+            drawRoundRect(x0 - 2.0f * uiScale, y0 - 2.0f * uiScale, x1 + 2.0f * uiScale, y1 + 2.0f * uiScale, rad + 2.0f * uiScale, scA(cCardRim));
+            drawRoundRect(x0, y0, x1, y1, rad, scA(cCardBg));
+            // Delicate top glossy rim sheen
+            drawRoundRect(x0 + 14.0f * uiScale, y0 + 3.0f * uiScale, x1 - 14.0f * uiScale, y0 + 20.0f * uiScale, 9.0f * uiScale, scA(rgba(1.0f, 1.0f, 1.0f, 0.08f)));
+        };
+
+        // 3. Top Header: 4-Power-Star Step Indicator (clickable!)
+        const float starRowY = 42.0f * uiScale;
+        const float starGap = 72.0f * uiScale;
+        const float starStartX = w * 0.5f - starGap * 1.5f;
+        for (int i = 0; i < 3; i++) {
+            float ax = starStartX + i * starGap + 15.0f * uiScale;
+            float bx = starStartX + (i + 1) * starGap - 15.0f * uiScale;
+            bool lit = (i < mSetupStep);
+            drawRoundRect(ax, starRowY - 1.5f * uiScale, bx, starRowY + 1.5f * uiScale, 1.5f * uiScale,
+                          scA(lit ? cGold : rgba(0.55f, 0.72f, 0.92f, 0.28f)));
+        }
+        for (int i = 0; i < 4; i++) {
+            float sx = starStartX + i * starGap;
+            bool isCur = (i == mSetupStep);
+            bool isDone = (i < mSetupStep);
+            float popBounce = 1.0f + 0.36f * sinf(mSetupStarPop[i] * 3.14159265f);
+            float pulse = isCur ? (1.0f + 0.08f * sinf(t * 4.5f)) : 1.0f;
+            float sr = (isCur ? 14.5f : 11.5f) * uiScale * popBounce * pulse;
+            if (isCur) {
+                drawCircle(sx, starRowY, sr * 1.48f, scA(rgba(cAccent.r, cAccent.g, cAccent.b, 0.24f)));
+            }
+            if (isDone || isCur) {
+                drawStar(sx, starRowY, sr * 1.18f, scA(rgba(0.18f, 0.12f, 0.02f, 0.72f)), isCur ? sinf(t * 2.2f) * 0.14f : 0.0f);
+                drawStar(sx, starRowY, sr, scA(isCur ? cAccent : cGold), isCur ? sinf(t * 2.2f) * 0.14f : 0.0f);
+                drawStar(sx, starRowY - 0.8f * uiScale, sr * 0.56f, scA(rgba(1.0f, 0.98f, 0.86f, 0.88f)), isCur ? sinf(t * 2.2f) * 0.14f : 0.0f);
+            } else {
+                drawStar(sx, starRowY, sr * 1.05f, scA(rgba(0.32f, 0.48f, 0.68f, 0.45f)), 0.0f);
+                drawStar(sx, starRowY, sr * 0.76f, scA(rgba(0.08f, 0.16f, 0.30f, 0.82f)), 0.0f);
+            }
+            pushSetupHit(sx - 26.0f * uiScale, starRowY - 26.0f * uiScale, sx + 26.0f * uiScale, starRowY + 26.0f * uiScale, HIT_SETUP_GOTO, i);
+        }
+
+        // Slide offset for smooth step transitions
+        float ease = 1.0f - powf(1.0f - mSetupSlideAnim, 3.0f);
+        float slideX = (1.0f - ease) * (float)mSetupSlideDir * 72.0f * uiScale;
+        float contentAlpha = sa * (0.25f + 0.75f * ease);
+        auto ccA = [&](Color c) { c.a *= contentAlpha; return c; };
+
+        float cardW = std::min(w - 56.0f * uiScale, 760.0f * uiScale);
+        float cardX0 = (w - cardW) * 0.5f + slideX;
+        float cardX1 = cardX0 + cardW;
+
+        // Helper for compact header badge on Steps 1-3
+        auto drawStepHeader = [&](const char* title, const char* subtitle) {
+            float hy = 98.0f * uiScale;
+            drawLogoStar(cardX0 + 28.0f * uiScale, hy - 4.0f * uiScale, 20.0f * uiScale, t * 0.85f, contentAlpha);
+            drawText(title, cardX0 + 62.0f * uiScale, hy + 2.0f * uiScale, 0.58f * uiScale, ccA(rgba(1, 1, 1, 1)), 0);
+            drawText(subtitle, cardX0 + 62.0f * uiScale, hy + 24.0f * uiScale, 0.31f * uiScale, ccA(rgba(0.76f, 0.86f, 0.98f, 0.92f)), 0);
+        };
+
+        // 4. Step Content
+        if (mSetupStep == 0) {
+            // ---------- STEP 0: WELCOME ----------
+            float heroY = h * 0.36f + sinf(t * 2.1f) * 7.0f * uiScale;
+            float heroR = std::min(88.0f * uiScale, h * 0.145f);
+            float cx = w * 0.5f + slideX;
+
+            // Subtle orbiting accent sparkles around the hero star
+            for (int k = 0; k < 4; k++) {
+                float ang = t * 0.85f + (float)k * 1.5707963f;
+                float ox = cx + cosf(ang) * heroR * 1.48f;
+                float oy = heroY + sinf(ang) * heroR * 0.62f;
+                float tw = 0.65f + 0.35f * sinf(t * 4.2f + (float)k * 1.7f);
+                drawSparkle(ox, oy, 7.5f * uiScale * tw, ccA(k % 2 == 0 ? cGold : cAccentRim), t * 1.2f);
+            }
+            drawLogoStar(cx, heroY, heroR, sinf(t * 0.9f) * 0.22f + t * 0.45f, contentAlpha);
+
+            const char* appName = mPlusEdition ? "GalaxyMobile+" : "GalaxyMobile";
+            float titleY = heroY + heroR + 48.0f * uiScale;
+            drawText(appName, cx, titleY + 2.5f * uiScale, 0.92f * uiScale, ccA(rgba(0, 0, 0, 0.45f)), 1);
+            drawText(appName, cx, titleY, 0.92f * uiScale, ccA(rgba(1, 1, 1, 1)), 1);
+
+            // Version pill badge
+            float vW = 114.0f * uiScale, vH = 24.0f * uiScale;
+            float vY = titleY + 12.0f * uiScale;
+            drawRoundRect(cx - vW * 0.5f, vY, cx + vW * 0.5f, vY + vH, vH * 0.5f,
+                          ccA(mPlusEdition ? rgba(0.28f, 0.82f, 1.0f, 0.24f) : rgba(1.0f, 0.82f, 0.24f, 0.22f)));
+            drawText("v0.8.0 beta", cx, vY + 16.5f * uiScale, 0.29f * uiScale, ccA(cAccent), 1);
+
+            drawText("Tap anywhere for stardust, or begin setup to customize your experience.",
+                     cx, vY + 52.0f * uiScale, 0.33f * uiScale, ccA(rgba(0.80f, 0.89f, 1.0f, 0.92f)), 1);
+
+            // Primary pulsing CTA button
+            float btnW = 248.0f * uiScale, btnH = 52.0f * uiScale;
+            float btnY = std::min(h - 94.0f * uiScale, vY + 74.0f * uiScale);
+            float pulseGlow = 0.22f + 0.14f * sinf(t * 3.8f);
+            drawRoundRect(cx - btnW * 0.5f - 5.0f * uiScale, btnY - 5.0f * uiScale,
+                          cx + btnW * 0.5f + 5.0f * uiScale, btnY + btnH + 5.0f * uiScale,
+                          (btnH + 10.0f * uiScale) * 0.5f, ccA(rgba(cPriRim.r, cPriRim.g, cPriRim.b, pulseGlow)));
+            drawSetupPill(cx - btnW * 0.5f, btnY, cx + btnW * 0.5f, btnY + btnH, "Start Setup", true, cPriFill, cPriRim, 0.44f);
+            pushSetupHit(cx - btnW * 0.5f, btnY, cx + btnW * 0.5f, btnY + btnH, HIT_SETUP_START);
+
+            float skW = 148.0f * uiScale, skH = 32.0f * uiScale;
+            float skY = btnY + btnH + 10.0f * uiScale;
+            if (skY + skH <= h - 6.0f * uiScale) {
+                drawText("Skip for now", cx, skY + 20.0f * uiScale, 0.32f * uiScale, ccA(rgba(0.70f, 0.82f, 0.96f, 0.85f)), 1);
+                pushSetupHit(cx - skW * 0.5f, skY, cx + skW * 0.5f, skY + skH, HIT_SETUP_SKIP);
+            }
+        } else if (mSetupStep == 1) {
+            // ---------- STEP 1: DISPLAY & LANGUAGE ----------
+            drawStepHeader("Display & Language", "Choose how Super Mario Galaxy fills your screen");
+
+            float cY0 = 144.0f * uiScale;
+            float rowH = std::min(74.0f * uiScale, (h - 246.0f * uiScale) / 4.0f);
+            float cY1 = cY0 + rowH * 4.0f + 16.0f * uiScale;
+            float padX = 26.0f * uiScale;
+            drawSetupCard(cardX0, cY0, cardX1, cY1);
+
+            // Row 0: Aspect Ratio
+            {
+                float ry = cY0 + 8.0f * uiScale;
+                float midY = ry + rowH * 0.5f;
+                drawText("Aspect Ratio", cardX0 + padX, midY - 2.0f * uiScale, 0.40f * uiScale, cWhite, 0);
+                drawText("16:9 widescreen, 4:3 classic, or Full", cardX0 + padX, midY + 17.0f * uiScale, 0.27f * uiScale, cSub, 0);
+                static const char* kAsp[3] = { "16:9", "4:3", "Full" };
+                float bw = 74.0f * uiScale, gap = 8.0f * uiScale, bh = 36.0f * uiScale;
+                float xStart = cardX1 - padX - (bw * 3.0f + gap * 2.0f);
+                for (int i = 0; i < 3; i++) {
+                    float bx0 = xStart + i * (bw + gap);
+                    drawSetupPill(bx0, midY - bh * 0.5f, bx0 + bw, midY + bh * 0.5f, kAsp[i], mSettings.aspectMode == i, cPriFill, cPriRim, 0.33f);
+                    pushSetupHit(bx0, midY - bh * 0.5f - 6.0f * uiScale, bx0 + bw, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_ASPECT, i);
+                }
+            }
+
+            // Row 1: Resolution Preset
+            {
+                float ry = cY0 + 8.0f * uiScale + rowH;
+                drawRoundRect(cardX0 + padX, ry, cardX1 - padX, ry + 1.2f * uiScale, 0.0f, cDivider);
+                float midY = ry + rowH * 0.5f;
+                drawText("Resolution", cardX0 + padX, midY - 2.0f * uiScale, 0.40f * uiScale, cWhite, 0);
+                drawText("Higher looks sharper, lower saves battery", cardX0 + padX, midY + 17.0f * uiScale, 0.27f * uiScale, cSub, 0);
+                static const char* kResLbl[5] = { "SD", "720p", "900p", "1080p", "Ultra" };
+                static const int kResVal[5] = { 4, 0, 1, 2, 3 };
+                float bw = 58.0f * uiScale, gap = 6.0f * uiScale, bh = 36.0f * uiScale;
+                float xStart = cardX1 - padX - (bw * 5.0f + gap * 4.0f);
+                for (int i = 0; i < 5; i++) {
+                    float bx0 = xStart + i * (bw + gap);
+                    bool act = (mSettings.graphicsPreset == kResVal[i]);
+                    drawSetupPill(bx0, midY - bh * 0.5f, bx0 + bw, midY + bh * 0.5f, kResLbl[i], act, cPriFill, cPriRim, 0.29f);
+                    pushSetupHit(bx0, midY - bh * 0.5f - 6.0f * uiScale, bx0 + bw, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_RES, kResVal[i]);
+                }
+            }
+
+            // Row 2: Camera Cutout
+            {
+                float ry = cY0 + 8.0f * uiScale + rowH * 2.0f;
+                drawRoundRect(cardX0 + padX, ry, cardX1 - padX, ry + 1.2f * uiScale, 0.0f, cDivider);
+                float midY = ry + rowH * 0.5f;
+                drawText("Camera Cutout", cardX0 + padX, midY - 2.0f * uiScale, 0.40f * uiScale, cWhite, 0);
+                drawText("Extend game behind display notch / punch-hole", cardX0 + padX, midY + 17.0f * uiScale, 0.27f * uiScale, cSub, 0);
+                float swW = 58.0f * uiScale, swH = 30.0f * uiScale;
+                drawWiiSwitch(cardX1 - padX - swW, midY - swH * 0.5f, swW, swH, mSwAnimCameraCutout, contentAlpha);
+                pushSetupHit(cardX0 + 10.0f * uiScale, ry, cardX1 - 10.0f * uiScale, ry + rowH, HIT_SETUP_CUTOUT);
+            }
+
+            // Row 3: Game Language
+            {
+                float ry = cY0 + 8.0f * uiScale + rowH * 3.0f;
+                drawRoundRect(cardX0 + padX, ry, cardX1 - padX, ry + 1.2f * uiScale, 0.0f, cDivider);
+                float midY = ry + rowH * 0.5f;
+                drawText("Game Language", cardX0 + padX, midY - 2.0f * uiScale, 0.40f * uiScale, cWhite, 0);
+                drawText("Tap arrows to cycle text language", cardX0 + padX, midY + 17.0f * uiScale, 0.27f * uiScale, cSub, 0);
+                static const char* kLangs[7] = { "English", "Espanol", "Francais", "Deutsch", "Italiano", "Nederlands", "Japanese" };
+                int curLang = std::max(0, std::min(6, mSettings.languageIndex));
+                float arrW = 38.0f * uiScale, midW = 136.0f * uiScale, gap = 8.0f * uiScale, bh = 36.0f * uiScale;
+                float rx1 = cardX1 - padX;
+                float rx0 = rx1 - arrW;
+                float mx1 = rx0 - gap;
+                float mx0 = mx1 - midW;
+                float lx1 = mx0 - gap;
+                float lx0 = lx1 - arrW;
+                drawSetupPill(lx0, midY - bh * 0.5f, lx1, midY + bh * 0.5f, "<", false, cPriFill, cPriRim, 0.36f);
+                drawSetupPill(mx0, midY - bh * 0.5f, mx1, midY + bh * 0.5f, kLangs[curLang], true, cPriFill, cPriRim, 0.32f);
+                drawSetupPill(rx0, midY - bh * 0.5f, rx1, midY + bh * 0.5f, ">", false, cPriFill, cPriRim, 0.36f);
+                pushSetupHit(lx0, midY - bh * 0.5f - 6.0f * uiScale, lx1, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_LANG, -1);
+                pushSetupHit(mx0, midY - bh * 0.5f - 6.0f * uiScale, mx1, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_LANG, 1);
+                pushSetupHit(rx0, midY - bh * 0.5f - 6.0f * uiScale, rx1, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_LANG, 1);
+            }
+        } else if (mSetupStep == 2) {
+            // ---------- STEP 2: CONTROLS & COMFORT ----------
+            drawStepHeader("Controls & Comfort", "Tune touch controls, motion, haptics, and telemetry");
+
+            float cY0 = 144.0f * uiScale;
+            float rowH = std::min(62.0f * uiScale, (h - 246.0f * uiScale) / 5.0f);
+            float cY1 = cY0 + rowH * 5.0f + 16.0f * uiScale;
+            float padX = 26.0f * uiScale;
+            float swW = 56.0f * uiScale, swH = 29.0f * uiScale;
+            drawSetupCard(cardX0, cY0, cardX1, cY1);
+
+            auto drawSetupToggleRow = [&](int idx, const char* title, const char* sub, float anim, int hitKind) {
+                float ry = cY0 + 8.0f * uiScale + rowH * idx;
+                if (idx > 0) drawRoundRect(cardX0 + padX, ry, cardX1 - padX, ry + 1.2f * uiScale, 0.0f, cDivider);
+                float midY = ry + rowH * 0.5f;
+                drawText(title, cardX0 + padX, midY - 2.0f * uiScale, 0.39f * uiScale, cWhite, 0);
+                drawText(sub, cardX0 + padX, midY + 16.0f * uiScale, 0.26f * uiScale, cSub, 0);
+                drawWiiSwitch(cardX1 - padX - swW, midY - swH * 0.5f, swW, swH, anim, contentAlpha);
+                pushSetupHit(cardX0 + 10.0f * uiScale, ry, cardX1 - 10.0f * uiScale, ry + rowH, hitKind);
+            };
+
+            drawSetupToggleRow(0, "On-Screen Controls", "Disable if you play with a Bluetooth controller", mSwAnimShowControls, HIT_SETUP_CONTROLS);
+            drawSetupToggleRow(1, "Pointer Passthrough", "Allow Star Pointer to glide across buttons", mSwAnimPointerPassthrough, HIT_SETUP_PASSTHROUGH);
+            {
+                float ry = cY0 + 8.0f * uiScale + rowH * 2;
+                drawRoundRect(cardX0 + padX, ry, cardX1 - padX, ry + 1.2f * uiScale, 0.0f, cDivider);
+                float midY = ry + rowH * 0.5f;
+                drawText("Tilt Galaxies", cardX0 + padX, midY - 2.0f * uiScale, 0.39f * uiScale, cWhite, 0);
+                drawText("Motion steering for Star Ball & Manta Ray", cardX0 + padX, midY + 16.0f * uiScale, 0.26f * uiScale, cSub, 0);
+                float bw = 82.0f * uiScale, gap = 8.0f * uiScale, bh = 34.0f * uiScale;
+                float gx0 = cardX1 - padX - (bw * 2.0f + gap);
+                drawSetupPill(gx0, midY - bh * 0.5f, gx0 + bw, midY + bh * 0.5f, "Gyro", mSettings.gyroTilt, cPriFill, cPriRim, 0.32f);
+                drawSetupPill(gx0 + bw + gap, midY - bh * 0.5f, gx0 + bw * 2.0f + gap, midY + bh * 0.5f, "Stick", !mSettings.gyroTilt, cPriFill, cPriRim, 0.32f);
+                pushSetupHit(gx0, midY - bh * 0.5f - 6.0f * uiScale, gx0 + bw, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_GYRO, 1);
+                pushSetupHit(gx0 + bw + gap, midY - bh * 0.5f - 6.0f * uiScale, gx0 + bw * 2.0f + gap, midY + bh * 0.5f + 6.0f * uiScale, HIT_SETUP_GYRO, 0);
+            }
+            drawSetupToggleRow(3, "Vibration & Haptics", "Phone & controller rumble feedback", mSwAnimHaptics, HIT_SETUP_HAPTICS);
+            drawSetupToggleRow(4, "Performance Counter", "Show customizable FPS / Temp overlay", mSwAnimFpsCounter, HIT_SETUP_FPS);
+        } else {
+            // ---------- STEP 3: GAME DATA & READY ----------
+            drawStepHeader("Game Data & Launch", "Everything is saved automatically to your device");
+
+            float cY0 = 148.0f * uiScale;
+            float cY1 = std::min(h - 98.0f * uiScale, cY0 + 290.0f * uiScale);
+            float cx = (cardX0 + cardX1) * 0.5f;
+            drawSetupCard(cardX0, cY0, cardX1, cY1);
+
+            bool hasData = mCachedHasData;
+            bool storageOk = (!hasCookerStatus) || cookSt.storageGranted;
+            float iconY = cY0 + 62.0f * uiScale;
+            if (hasData) {
+                float glow = 0.24f + 0.12f * sinf(t * 4.0f);
+                drawCircle(cx, iconY, 44.0f * uiScale, scA(rgba(1.0f, 0.84f, 0.24f, glow)));
+                drawStar(cx, iconY, 31.0f * uiScale, scA(cGold), sinf(t * 2.2f) * 0.12f);
+                drawStar(cx, iconY - 1.5f * uiScale, 16.0f * uiScale, scA(rgba(1.0f, 0.98f, 0.85f, 0.92f)), sinf(t * 2.2f) * 0.12f);
+                drawText("Game Data Ready!", cx, iconY + 56.0f * uiScale, 0.52f * uiScale, scA(cOkGreen), 1);
+                drawText("/sdcard/GalaxyData detected and ready for launch", cx, iconY + 79.0f * uiScale, 0.29f * uiScale, cSub, 1);
+            } else {
+                drawCircle(cx, iconY, 38.0f * uiScale, scA(rgba(cAccent.r, cAccent.g, cAccent.b, 0.18f)));
+                drawSparkle(cx, iconY, 22.0f * uiScale, scA(cAccent), t * 0.8f);
+                drawText("Game Data Required", cx, iconY + 56.0f * uiScale, 0.50f * uiScale, cWhite, 1);
+                drawText("Select your legally dumped .rvz, .wbfs, .iso or folder", cx, iconY + 79.0f * uiScale, 0.29f * uiScale, cSub, 1);
+
+                float actY = iconY + 98.0f * uiScale;
+                float bw = 186.0f * uiScale, bh = 40.0f * uiScale, gap = 12.0f * uiScale;
+                if (!storageOk) {
+                    float total = bw * 2.0f + gap;
+                    float sx0 = cx - total * 0.5f;
+                    drawSetupPill(sx0, actY, sx0 + bw, actY + bh, "Grant Storage", true, cGold, rgba(1.0f, 0.94f, 0.62f, 1.0f), 0.32f, true);
+                    pushSetupHit(sx0, actY, sx0 + bw, actY + bh, HIT_SETUP_GRANT_STORAGE);
+                    drawSetupPill(sx0 + bw + gap, actY, sx0 + total, actY + bh, "Open Game Setup", true, cPriFill, cPriRim, 0.32f);
+                    pushSetupHit(sx0 + bw + gap, actY, sx0 + total, actY + bh, HIT_SETUP_OPEN_INSTALLER);
+                } else {
+                    float total = bw + 116.0f * uiScale + gap;
+                    float sx0 = cx - total * 0.5f;
+                    drawSetupPill(sx0, actY, sx0 + bw, actY + bh, "Open Game Setup", true, cPriFill, cPriRim, 0.33f);
+                    pushSetupHit(sx0, actY, sx0 + bw, actY + bh, HIT_SETUP_OPEN_INSTALLER);
+                    drawSetupPill(sx0 + bw + gap, actY, sx0 + total, actY + bh, "Rescan", false, cPriFill, cPriRim, 0.32f);
+                    pushSetupHit(sx0 + bw + gap, actY, sx0 + total, actY + bh, HIT_SETUP_RESCAN);
+                }
+            }
+
+            // Summary chips of chosen preferences
+            static const char* kAspS[3] = { "16:9", "4:3", "Full" };
+            static const char* kResS[5] = { "720p", "900p", "1080p", "Ultra", "SD" };
+            static const char* kLangS[7] = { "EN", "ES", "FR", "DE", "IT", "NL", "JP" };
+            char sumBuf[128];
+            snprintf(sumBuf, sizeof(sumBuf), "%s  •  %s  •  %s  •  %s  •  %s",
+                     kAspS[std::max(0, std::min(2, mSettings.aspectMode))],
+                     kResS[std::max(0, std::min(4, mSettings.graphicsPreset))],
+                     kLangS[std::max(0, std::min(6, mSettings.languageIndex))],
+                     mSettings.showControls ? "Touch" : "Gamepad",
+                     mSettings.gyroTilt ? "Gyro" : "Stick");
+            float sumY = cY1 - 24.0f * uiScale;
+            drawRoundRect(cx - 210.0f * uiScale, sumY - 17.0f * uiScale, cx + 210.0f * uiScale, sumY + 13.0f * uiScale, 15.0f * uiScale,
+                          scA(rgba(0.14f, 0.24f, 0.42f, 0.72f)));
+            drawText(sumBuf, cx, sumY + 3.0f * uiScale, 0.29f * uiScale, cWhite, 1);
+        }
+
+        // 5. Bottom Navigation Bar (Steps 1-3)
+        if (mSetupStep > 0) {
+            float navY = h - 72.0f * uiScale;
+            float navH = 46.0f * uiScale;
+            float backW = 132.0f * uiScale;
+            float nextW = (mSetupStep == 3) ? 210.0f * uiScale : 156.0f * uiScale;
+            drawSetupPill(cardX0, navY, cardX0 + backW, navY + navH, "Back", false, cPriFill, cPriRim, 0.36f);
+            pushSetupHit(cardX0, navY, cardX0 + backW, navY + navH, HIT_SETUP_PREV);
+
+            if (mSetupStep < 3) {
+                drawSetupPill(cardX1 - nextW, navY, cardX1, navY + navH, "Next", true, cPriFill, cPriRim, 0.38f);
+                pushSetupHit(cardX1 - nextW, navY, cardX1, navY + navH, HIT_SETUP_NEXT);
+            } else {
+                const char* finLbl = mCachedHasData ? "Launch Galaxy!" : "Finish Setup";
+                drawSetupPill(cardX1 - nextW, navY, cardX1, navY + navH, finLbl, true,
+                              mCachedHasData ? cGold : cPriFill,
+                              mCachedHasData ? rgba(1.0f, 0.96f, 0.68f, 1.0f) : cPriRim,
+                              0.38f, mCachedHasData);
+                pushSetupHit(cardX1 - nextW, navY, cardX1, navY + navH, HIT_SETUP_FINISH);
+            }
+        }
+
+        // 6. Interactive Cosmic Tap Ripples & Burst Sparkles (drawn on top!)
+        for (const auto& rp : mSetupRipples) {
+            float u = std::max(0.0f, std::min(1.0f, rp.age / rp.maxAge));
+            float r = (10.0f + u * 64.0f) * uiScale;
+            float a = (1.0f - u) * (1.0f - u) * 0.72f * sa;
+            drawRing(rp.x, rp.y, r, 0.86f, rgba(rp.r, rp.g, rp.b, a));
+        }
+        for (const auto& sp : mSetupSparks) {
+            float u = std::max(0.0f, std::min(1.0f, sp.age / sp.maxAge));
+            float a = (1.0f - u) * 0.95f * sa;
+            drawSparkle(sp.x, sp.y, sp.size * uiScale * (1.0f - u * 0.45f), rgba(sp.r, sp.g, sp.b, a), sp.rot);
         }
     }
 

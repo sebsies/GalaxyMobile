@@ -135,6 +135,9 @@ struct Settings {
     // Wii Remote safety / wrist-strap splash screen on startup (OFF by default)
     bool showWiiStrapSplash = false;
 
+    // First-time interactive setup wizard completed flag
+    bool setupCompleted = false;
+
     // Advanced Mods (all OFF by default, user preferences saved and restored across sessions)
     bool modSkipCutscenes = false;
     bool modInfiniteHealth = false;
@@ -175,6 +178,8 @@ public:
     bool handleBindCaptureAxis(int32_t bindCode);
     void notifyGamepadInputLabel(const char* label);
     void openInstallerView(int mode); // 1 = Game Setup/Cooker, 2 = Riivolution Mod Studio
+    void openSetupWizard();
+    bool isSetupOpen() const { return mSetupOpen || mSetupFade > 0.01f; }
     void setPointer(float x, float y, float maxX = 1.0f);
     void setFps(float fps);
     void invalidatePerf() { mDirty = true; }
@@ -370,6 +375,30 @@ private:
     // Animated Boot / Loading Screen state
     bool mIsLoading = true;
     float mLoadingFade = 1.0f;
+
+    // Animated & Interactive First-Time Setup Wizard state
+    bool mSetupOpen = false;
+    bool mReturnToSetupAfterInstaller = false;
+    int mSetupStep = 0;
+    int mSetupSlideDir = 1;
+    float mSetupSlideAnim = 1.0f;
+    float mSetupFade = 0.0f;
+    float mSetupTime = 0.0f;
+    float mSetupStarPop[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+    struct SetupRipple {
+        float x, y, age, maxAge;
+        float r, g, b;
+    };
+    struct SetupSpark {
+        float x, y, vx, vy, size, rot, vrot, age, maxAge;
+        float r, g, b;
+    };
+    std::vector<SetupRipple> mSetupRipples;
+    std::vector<SetupSpark> mSetupSparks;
+    std::vector<UiHitbox> mSetupHits;
+    void spawnSetupBurst(float x, float y, int count = 8, bool gold = false);
+    void gotoSetupStep(int step);
+    void finishSetupWizard();
 
     // Hold-to-skip cutscene indicator state (3s hold, 3 progressive SMG Power Stars)
     bool mSkipTouchHeld = false;
