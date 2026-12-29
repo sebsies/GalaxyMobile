@@ -85,6 +85,7 @@ struct Settings {
     float dpadOffsetY = 0.0f;
     bool rightStickPointer = true;
     float rightStickSensitivity = 1.0f;
+    bool pointerPassthroughControls = false;
     bool gyroTilt = true;
 
     // Full Physical Controller Mapping
@@ -248,6 +249,7 @@ private:
     float mSwAnimSwapSticks = 0.0f;
     float mSwAnimInvertRightX = 0.0f;
     float mSwAnimInvertRightY = 0.0f;
+    float mSwAnimPointerPassthrough = 0.0f;
 
     // Controller Mapping Sub-View
     bool mPadMapOpen = false;

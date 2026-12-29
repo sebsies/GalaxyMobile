@@ -26,6 +26,7 @@ extern "C" int port_get_window_left_px(void);
 extern "C" int port_get_window_width_px(void);
 extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingForTap, float* outNormX, float* outNormY);
 extern "C" void port_skip_set_touch_held(int held);
+extern "C" void port_skip_set_suppress_a(int suppress);
 extern "C" int port_skip_get_context(void);
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MobileUI", __VA_ARGS__)
@@ -144,6 +145,7 @@ enum UiHitKind {
     HIT_LAYOUT_RESET,
     HIT_SEG_RIGHT_STICK_MODE,
     HIT_SEG_TILT_MODE,
+    HIT_TOGGLE_POINTER_PASSTHROUGH,
     HIT_SLIDER_SENSITIVITY,
     HIT_SEG_ASPECT_MODE,
     HIT_TOGGLE_CAMERA_CUTOUT,
@@ -801,6 +803,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "dpad_offset_y")) dpadOffsetY = val;
             else if (!strcmp(key, "right_stick_pointer")) rightStickPointer = (val > 0.5f);
             else if (!strcmp(key, "right_stick_sensitivity")) rightStickSensitivity = std::max(0.50f, std::min(3.00f, val));
+            else if (!strcmp(key, "pointer_passthrough_controls")) pointerPassthroughControls = (val > 0.5f);
             else if (!strcmp(key, "gyro_tilt")) gyroTilt = (val > 0.5f);
             else if (!strcmp(key, "pad_swap_sticks")) padSwapSticks = (val > 0.5f);
             else if (!strcmp(key, "pad_left_deadzone")) padLeftDeadzone = std::max(0.05f, std::min(0.45f, val));
@@ -879,6 +882,7 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "dpad_offset_y=%.1f\n", dpadOffsetY);
     fprintf(f, "right_stick_pointer=%d\n", (padRightStickMode == 0) ? 1 : 0);
     fprintf(f, "right_stick_sensitivity=%.2f\n", rightStickSensitivity);
+    fprintf(f, "pointer_passthrough_controls=%d\n", pointerPassthroughControls ? 1 : 0);
     fprintf(f, "gyro_tilt=%d\n", gyroTilt ? 1 : 0);
     fprintf(f, "pad_swap_sticks=%d\n", padSwapSticks ? 1 : 0);
     fprintf(f, "pad_left_deadzone=%.2f\n", padLeftDeadzone);
@@ -979,6 +983,7 @@ void UIOverlay::setSavePath(const std::string& path) {
     mSwAnimFpsGpuTemp = mSettings.fpsShowGpuTemp ? 1.0f : 0.0f;
     mSwAnimFpsBattTemp = mSettings.fpsShowBattTemp ? 1.0f : 0.0f;
     mSwAnimFpsBattPct = mSettings.fpsShowBattPct ? 1.0f : 0.0f;
+    mSwAnimPointerPassthrough = mSettings.pointerPassthroughControls ? 1.0f : 0.0f;
 }
 
 bool UIOverlay::needsRedraw() {
@@ -1037,7 +1042,8 @@ bool UIOverlay::needsRedraw() {
         switchActive(mSwAnimFpsCpuTemp, mSettings.fpsShowCpuTemp) ||
         switchActive(mSwAnimFpsGpuTemp, mSettings.fpsShowGpuTemp) ||
         switchActive(mSwAnimFpsBattTemp, mSettings.fpsShowBattTemp) ||
-        switchActive(mSwAnimFpsBattPct, mSettings.fpsShowBattPct)) {
+        switchActive(mSwAnimFpsBattPct, mSettings.fpsShowBattPct) ||
+        switchActive(mSwAnimPointerPassthrough, mSettings.pointerPassthroughControls)) {
         return true;
     }
     {
@@ -1251,6 +1257,7 @@ void UIOverlay::tickMenuTouch(PortPadState& pad, int screenW, int screenH) {
     (void)sbWaitTap; (void)sbX; (void)sbY;
     bool inMenu = (hud.inMenuMode != 0 || hud.onTitleScreen != 0 || hud.pauseMenuSelecting != 0 || sbActive != 0);
     if (!inMenu) {
+        port_skip_set_suppress_a(0);
         if (mMenuClickEndNs != 0 || mMenuTouchActive) {
             mMenuTouchActive = false;
             mMenuPendingClick = false;
@@ -1273,6 +1280,9 @@ void UIOverlay::tickMenuTouch(PortPadState& pad, int screenW, int screenH) {
     pad.pointerX = mPointerX;
     pad.pointerY = mPointerY;
     pad.pointerDist = 2.0f;
+
+    // Suppress controller/synthetic A hold-skip while storybook or synthetic menu tap pulse is active
+    port_skip_set_suppress_a((sbActive != 0 || mMenuClickEndNs != 0) ? 1 : 0);
 
     if (mMenuClickEndNs != 0) {
         if (now >= mMenuClickEndNs) {
@@ -1910,22 +1920,27 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             mDirty = true;
         };
 
-        // Track whether any finger is held down anywhere on screen for 3-second hold-to-skip cutscenes
+        // Track whether any finger is held down anywhere on screen for 3-second hold-to-skip cutscenes.
+        // Only update on explicit down/up/cancel transitions so ACTION_MOVE never resurrects a lifted tap.
         {
             int pCount = AMotionEvent_getPointerCount(event);
-            bool anyDown = (action == AMOTION_EVENT_ACTION_DOWN ||
-                            action == AMOTION_EVENT_ACTION_POINTER_DOWN ||
-                            action == AMOTION_EVENT_ACTION_MOVE)
-                               ? (pCount > 0)
-                               : (action == AMOTION_EVENT_ACTION_POINTER_UP && pCount > 1);
+            bool anyDown = mSkipTouchHeld;
+            if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                anyDown = (pCount > 0);
+            } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+                anyDown = false;
+            } else if (action == AMOTION_EVENT_ACTION_POINTER_UP) {
+                anyDown = (pCount > 1);
+            }
             if (hud.onTitleScreen || hud.pauseMenuSelecting) {
                 anyDown = false;
             }
             mSkipTouchHeld = anyDown;
             port_skip_set_touch_held(anyDown ? 1 : 0);
+            port_skip_set_suppress_a((sbActive != 0 || mMenuClickEndNs != 0) ? 1 : 0);
         }
 
-        // 0. Starting Storybook (PrologueDemo): quick tap turns page, 3s hold skips entire cutscene!
+        // 0. Starting Storybook (PrologueDemo): quick tap turns page, hold past grace delay + 3s skips!
         if (sbActive != 0) {
             resetLiveTouchState();
             if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
@@ -1935,7 +1950,7 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 int sf = 0;
                 unsigned sc = 0;
                 port_skip_indicator(&sp, &sf, &sc);
-                if (!sf && mSbTapDownNs > 0 && (now - mSbTapDownNs) < 500000000LL) {
+                if (!sf && mSbTapDownNs > 0 && (now - mSbTapDownNs) < 450000000LL) {
                     scheduleMenuPulse(0x0800u, 0, 140000000LL);
                     mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 }
@@ -2366,6 +2381,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 break;
             case HIT_SEG_TILT_MODE:
                 mSettings.gyroTilt = (hb.arg0 == 0);
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_TOGGLE_POINTER_PASSTHROUGH:
+                mSettings.pointerPassthroughControls = !mSettings.pointerPassthroughControls;
                 port_play_ui_se(PORT_UI_SE_TICK);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 saveNow = true;
@@ -3090,8 +3111,12 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     }
 
     // 1. Virtual Stick Acquisition:
-    // Only captures fresh touches in the designated bottom-left thumb zone!
-    if (mSettings.showControls && (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN)) {
+    // Only captures fresh touches in the designated bottom-left thumb zone during active gameplay!
+    PortGameHudInfo liveTouchHud{};
+    port_game_get_hud_info(&liveTouchHud);
+    bool controlsActive = mSettings.showControls && (liveTouchHud.inGame != 0) &&
+                          !liveTouchHud.inMenuMode && !liveTouchHud.onTitleScreen && !liveTouchHud.pauseMenuSelecting;
+    if (controlsActive && (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN)) {
         float px = getTouchX(pointerIndex);
         float py = AMotionEvent_getY(event, pointerIndex);
         int32_t pid = AMotionEvent_getPointerId(event, pointerIndex);
@@ -3136,6 +3161,20 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     }
 
     // 2. Iterate Active Pointers
+    auto updateGameplayPointer = [&](float tx, float ty) {
+        if (vpW <= 0 || vpH <= 0) return;
+        float localMaxX = 1.0f;
+        if (mSettings.aspectMode == 2 && screenH > 0) {
+            float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
+            float dispAspect = port_get_display_aspect();
+            if (dispAspect > hudAspect + 0.01f) {
+                localMaxX = dispAspect / hudAspect;
+            }
+        }
+        mPointerX = std::max(-localMaxX, std::min(localMaxX, ((tx - vpX) / (float)vpW) * 2.0f - 1.0f));
+        mPointerY = std::max(-1.0f, std::min(1.0f, ((ty - vpY) / (float)vpH) * 2.0f - 1.0f));
+    };
+
     bool stickFound = false;
     for (size_t i = 0; i < pointerCount; i++) {
         // Skip pointer that is releasing right now
@@ -3173,12 +3212,15 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
             }
             pad.stickX = std::max(-1.0f, std::min(1.0f, pad.stickX));
             pad.stickY = std::max(-1.0f, std::min(1.0f, pad.stickY));
+            if (mSettings.pointerPassthroughControls) {
+                updateGameplayPointer(px, py);
+            }
         } else {
             // Button hit testing: generous outer hit zones (1.55x action buttons, 1.85x '+', ~1.48x D-pad).
             // If a touch lands directly inside a visual button circle (d <= r) it always registers;
             // if it lands in the forgiving padding between two buttons, the nearest button wins.
             bool hitButton = false;
-            if (mSettings.showControls) {
+            if (controlsActive) {
                 struct BtnSpec { float cx, cy, r, hitMult; uint32_t mask; bool* pressed; };
                 BtnSpec btns[4] = {
                     { aX,    aY,    aR,    1.55f, 0x0800u, &mBtnAPressed    },
@@ -3247,21 +3289,10 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 }
             }
 
-            // Direct screen touch: exclusively moves the in-game Star Pointer!
-            // No phantom buttons behind the HUD: button A is exclusively pressed via the on-screen [A] button!
-            if (!hitButton && vpW > 0 && vpH > 0) {
-                float localMaxX = 1.0f;
-                if (mSettings.aspectMode == 2 && screenH > 0) {
-                    float hudAspect = port_is_4x3_aspect() ? (4.0f / 3.0f) : (16.0f / 9.0f);
-                    float dispAspect = port_get_display_aspect();
-                    if (dispAspect > hudAspect + 0.01f) {
-                        localMaxX = dispAspect / hudAspect;
-                    }
-                }
-                mPointerX = ((px - vpX) / (float)vpW) * 2.0f - 1.0f;
-                mPointerY = ((py - vpY) / (float)vpH) * 2.0f - 1.0f;
-                mPointerX = std::max(-localMaxX, std::min(localMaxX, mPointerX));
-                mPointerY = std::max(-1.0f, std::min(1.0f, mPointerY));
+            // Direct screen touch moves the in-game Star Pointer.
+            // When Pointer Passthrough is OFF, touches on buttons/stick stop the pointer and only press the control.
+            if (!hitButton || mSettings.pointerPassthroughControls) {
+                updateGameplayPointer(px, py);
             }
         }
     }
@@ -3369,6 +3400,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimSwapSticks, mSettings.padSwapSticks);
     updateSwAnim(mSwAnimInvertRightX, mSettings.padInvertRightX);
     updateSwAnim(mSwAnimInvertRightY, mSettings.padInvertRightY);
+    updateSwAnim(mSwAnimPointerPassthrough, mSettings.pointerPassthroughControls);
 
     int numTabs = mPlusEdition ? 5 : 3;
     if (mSettingsTab < 0 || mSettingsTab >= numTabs) mSettingsTab = 0;
@@ -3896,7 +3928,9 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     // Draw On-Screen Controls (HUD) - Authentic Super Mario Galaxy / Wii Style!
     // Hidden on real SMG UI menus & Starting Storybook, ALWAYS shown live during Edit Layout Mode!
     // -------------------------------------------------------------
-    bool showLiveControls = mEditLayoutMode || (!liveHud.inMenuMode && !liveHud.onTitleScreen && !liveHud.pauseMenuSelecting && !sbActive);
+    bool showLiveControls = mEditLayoutMode ||
+                            (liveHud.inGame != 0 && !liveHud.inMenuMode && !liveHud.onTitleScreen &&
+                             !liveHud.pauseMenuSelecting && !sbActive);
     if (mSettings.showControls && mDrawerAnim < 0.98f && showLiveControls) {
         float hudOp = mEditLayoutMode ? std::max(0.85f, op) : (op * (1.0f - mDrawerAnim * 0.75f));
         float cutoutInset = mSettings.showCameraCutout ? 0.0f : (42.0f * baseDpi);
@@ -5689,14 +5723,15 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y + 5 * rowH, true, "Button Size", 240.0f * uiScale, kSz, 3, szIdx, HIT_SEG_BTN_SIZE);
                     drawRowDualAction(y + 6 * rowH, true, "Touch Layout", "Edit Layout", true, HIT_LAYOUT_EDIT, "Reset", HIT_LAYOUT_RESET);
 
-                    float y2 = beginGroup("Pointer & Motion", 3 * rowH);
+                    float y2 = beginGroup("Pointer & Motion", 4 * rowH);
                     static const char* kRs[3] = { "Pointer", "Camera", "Off" };
                     drawRowSeg(y2 + 0 * rowH, false, "Right Stick", 264.0f * uiScale, kRs, 3, std::max(0, std::min(2, mSettings.padRightStickMode)), HIT_SEG_RIGHT_STICK_MODE);
                     char sVal[16];
                     snprintf(sVal, sizeof(sVal), "%.2fx", mSettings.rightStickSensitivity);
                     drawRowSlider(y2 + 1 * rowH, true, "Pointer Speed", sVal, (mSettings.rightStickSensitivity - 0.50f) / 2.50f, 0, HIT_SLIDER_SENSITIVITY);
+                    drawRowToggle(y2 + 2 * rowH, true, "Pointer Passthrough", "Move pointer through buttons & stick", mSwAnimPointerPassthrough, HIT_TOGGLE_POINTER_PASSTHROUGH);
                     static const char* kTilt[2] = { "Gyro", "Stick" };
-                    drawRowSeg(y2 + 2 * rowH, true, "Tilt Galaxies", 180.0f * uiScale, kTilt, 2, mSettings.gyroTilt ? 0 : 1, HIT_SEG_TILT_MODE);
+                    drawRowSeg(y2 + 3 * rowH, true, "Tilt Galaxies", 180.0f * uiScale, kTilt, 2, mSettings.gyroTilt ? 0 : 1, HIT_SEG_TILT_MODE);
 
                     mobile_haptics::VibDevice vibDevs[8];
                     int vibCount = mobile_haptics::getDevices(vibDevs, 8);

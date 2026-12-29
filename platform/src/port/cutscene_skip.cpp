@@ -30,8 +30,11 @@ namespace {
 
 // Game thread: the hold and the fast-forward.
 float sHoldSeconds = 1.0f;
+const float kHoldDelaySeconds = 0.45f;  // brief grace delay so quick taps never flash the skip pill
 int sKind = PORT_SKIP_NONE;
 int64_t sHoldStart = 0;
+bool sHoldWasTouch = false;
+uint64_t sSeenTouchReleaseGen = 0;
 bool sNeedRelease = false;
 int sPending = PORT_SKIP_NONE;
 int64_t sPendingAt = 0;
@@ -49,6 +52,8 @@ std::atomic<bool> sForward{false};
 std::atomic<bool> sInjectA{false};
 std::atomic<bool> sMaskA{false};       // A reads as released until let go
 std::atomic<bool> sTouchHeld{false};   // player holding anywhere on touch screen
+std::atomic<uint64_t> sTouchReleaseGen{0};  // incremented on every touch lift so fast taps reset hold
+std::atomic<bool> sSuppressRealA{false};    // true during synthetic menu/storybook A pulses
 std::atomic<bool> sSkipFromTouch{false};
 std::atomic<int> sActiveKind{PORT_SKIP_NONE};
 std::atomic<float> sProgress{0.0f};
@@ -100,10 +105,17 @@ extern "C" {
 void port_skip_set_hold_seconds(float seconds) { sHoldSeconds = seconds; }
 
 void port_skip_set_touch_held(int held) {
-    sTouchHeld.store(held != 0);
+    bool prev = sTouchHeld.exchange(held != 0);
     if (!held) {
         sSkipFromTouch.store(false);
+        if (prev) {
+            sTouchReleaseGen.fetch_add(1, std::memory_order_release);
+        }
     }
+}
+
+void port_skip_set_suppress_a(int suppress) {
+    sSuppressRealA.store(suppress != 0, std::memory_order_release);
 }
 
 int port_skip_get_context(void) {
@@ -115,8 +127,19 @@ int port_skip_get_context(void) {
 
 void port_skip_context(int kind) {
     int64_t now = port_host_time_ns();
-    bool aHeld = port_input_real_a() != 0;
+    bool aHeld = !sSuppressRealA.load(std::memory_order_acquire) && (port_input_real_a() != 0);
     bool touchHeld = sTouchHeld.load();
+    uint64_t relGen = sTouchReleaseGen.load(std::memory_order_acquire);
+    bool touchReleasedSinceLast = (relGen != sSeenTouchReleaseGen);
+    if (touchReleasedSinceLast) {
+        sSeenTouchReleaseGen = relGen;
+        if (sHoldWasTouch || !aHeld) {
+            sHoldStart = 0;
+            sHoldWasTouch = false;
+            sProgress.store(0.0f);
+        }
+        sNeedRelease = false;
+    }
     bool held = aHeld || touchHeld;
     bool resumed = contextStale(now);  // first update of a scene, or after a stall
     sContextAt.store(now);
@@ -170,19 +193,27 @@ void port_skip_context(int kind) {
     bool blocked = now - sBlockedAt < 100000000;
     if (kind == PORT_SKIP_NONE || sHoldSeconds <= 0.0f || !held || sNeedRelease || blocked) {
         sHoldStart = 0;
+        sHoldWasTouch = false;
         sProgress.store(0.0f);
         return;
     }
     if (!sHoldStart) {
         sHoldStart = now;
+        sHoldWasTouch = touchHeld;
     }
-    float p = (float)((now - sHoldStart) / (sHoldSeconds * 1e9));
+    double elapsedSec = (now - sHoldStart) / 1e9;
+    if (elapsedSec < kHoldDelaySeconds) {
+        sProgress.store(0.0f);
+        return;
+    }
+    float p = (float)((elapsedSec - kHoldDelaySeconds) / (double)sHoldSeconds);
     sProgress.store(p < 1.0f ? p : 1.0f);
     if (p < 1.0f) {
         return;
     }
     port_log("skip: %s", kindName(kind));
     sHoldStart = 0;
+    sHoldWasTouch = false;
     sNeedRelease = true;
     sProgress.store(0.0f);
     if (aHeld) sMaskA.store(true);
