@@ -24,10 +24,7 @@ out-icons/
 screen*.png
 smg_*.png
 
-# APK output
-out-mobile/apk/
+# APK output (published to GalaxyMobile-beta repo)
+out-mobile/
 *.apk
-!out-mobile/GalaxyMobile.apk
-!out-mobile/GalaxyMobilePlus.apk
-!out-mobile/GalaxyInstaller.apk
 

@@ -81,7 +81,7 @@ GalaxyMobile is a **native Android ARM64 port** of Super Mario Galaxy, compiled 
 ## Getting Started: How to Run on Android
 
 There are two ways to set up and play GalaxyMobile:
-- **Method 1 (Recommended / 100% PC-Less)**: Use the companion **[GalaxyInstaller.apk](out-mobile/GalaxyInstaller.apk)** directly on your phone — feed it your `.rvz`, `.wbfs`, `.iso`, or `.wia` game dump and it handles extraction, decryption, and cooking directly on your phone! Zero PC needed!
+- **Method 1 (Recommended / 100% PC-Less)**: Use the companion **[GalaxyInstaller.apk](https://github.com/sebsies/GalaxyMobile-beta/blob/main/out-mobile/GalaxyInstaller.apk)** directly on your phone — feed it your `.rvz`, `.wbfs`, `.iso`, or `.wia` game dump and it handles extraction, decryption, and cooking directly on your phone! Zero PC needed!
 - **Method 2 (Advanced / PC Toolchain)**: Cook assets on your PC using Python and push them via USB (`adb` or `transfer_game.bat`).
 
 ---
@@ -100,9 +100,9 @@ With the dedicated `GalaxyInstaller` app, your phone does everything on-device �
      - **`.zip`** (Archive containing game dump files)
      - *(Or an extracted game folder from Dolphin)*
 2. **Install the APKs on your phone (Android 11 or newer)**:
-   - **GalaxyMobile** ([`out-mobile/GalaxyMobile.apk`](out-mobile/GalaxyMobile.apk), package `com.galaxy.mobile`): The pure vanilla experience with **0 mods** and clean standard controls.
-   - **GalaxyMobile+** ([`out-mobile/GalaxyMobilePlus.apk`](out-mobile/GalaxyMobilePlus.apk), package `com.galaxy.mobile.plus`): The enhanced edition featuring the tabbed **[ Advanced ]** mods drawer (Fly Mode, Cutscene Prevention, Infinite Health + void teleport).
-   - **GalaxyInstaller** ([`out-mobile/GalaxyInstaller.apk`](out-mobile/GalaxyInstaller.apk), package `com.galaxy.installer`): The on-device companion installer.
+   - **GalaxyMobile** ([`GalaxyMobile.apk`](https://github.com/sebsies/GalaxyMobile-beta/blob/main/out-mobile/GalaxyMobile.apk), package `com.galaxy.mobile`): The pure vanilla experience with **0 mods** and clean standard controls.
+   - **GalaxyMobile+** ([`GalaxyMobilePlus.apk`](https://github.com/sebsies/GalaxyMobile-beta/blob/main/out-mobile/GalaxyMobilePlus.apk), package `com.galaxy.mobile.plus`): The enhanced edition featuring the tabbed **[ Advanced ]** mods drawer (Fly Mode, Cutscene Prevention, Infinite Health + void teleport).
+   - **GalaxyInstaller** ([`GalaxyInstaller.apk`](https://github.com/sebsies/GalaxyMobile-beta/blob/main/out-mobile/GalaxyInstaller.apk), package `com.galaxy.installer`): The on-device companion installer.
    *(Both GalaxyMobile and GalaxyMobile+ can be installed side-by-side and automatically share cooked game data!)*
 3. **Open GalaxyInstaller**:
    - Open **GalaxyInstaller** from your phone's app drawer.
