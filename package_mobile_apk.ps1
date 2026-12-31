@@ -94,6 +94,8 @@ function Build-ApkFlavor {
         "installer-mobile\src\com\galaxy\installer\SaveTransferActivity.java",
         "installer-mobile\src\com\galaxy\installer\GalaxyFileProvider.java",
         "installer-mobile\src\com\galaxy\installer\AppInstaller.java",
+        "installer-mobile\src\com\galaxy\installer\UpdateStatusReceiver.java",
+        "installer-mobile\src\com\galaxy\installer\AppUpdater.java",
         "$rGenDir\com\galaxy\installer\R.java"
     )
     & javac -source 17 -target 17 -cp "$platform\android.jar" -d $objDir $javaFiles
@@ -146,4 +148,31 @@ if (Test-Path "installer-mobile\assets\GalaxyMobilePlus.apk") {
 
 if (Test-Path "$out\res_platform.zip") { Remove-Item "$out\res_platform.zip" -Force }
 if (Test-Path "$out\res_installer.zip") { Remove-Item "$out\res_installer.zip" -Force }
+
+# 5. Generate serverless version.json manifest for in-app background updater
+[xml]$manifestXml = Get-Content "platform\mobile\AndroidManifest.xml"
+$verCode = [int]$manifestXml.manifest.versionCode
+$verName = [string]$manifestXml.manifest.versionName
+$vanillaItem = Get-Item "$out\GalaxyMobile.apk"
+$plusItem = Get-Item "$out\GalaxyMobilePlus.apk"
+$vanillaHash = (Get-FileHash "$out\GalaxyMobile.apk" -Algorithm SHA256).Hash.ToLower()
+$plusHash = (Get-FileHash "$out\GalaxyMobilePlus.apk" -Algorithm SHA256).Hash.ToLower()
+$versionManifest = [ordered]@{
+    versionCode = $verCode
+    versionName = $verName
+    changelog   = "0.8.0 stable: Bowser cutscene fix, 64-bit VtxColor fix, JPA & GPU optimizations, UI Font Size setting, and HUD stability fixes."
+    vanilla     = [ordered]@{
+        url    = "https://github.com/sebsies/GalaxyMobile/releases/latest/download/GalaxyMobile.apk"
+        size   = $vanillaItem.Length
+        sha256 = $vanillaHash
+    }
+    plus        = [ordered]@{
+        url    = "https://github.com/sebsies/GalaxyMobile/releases/latest/download/GalaxyMobilePlus.apk"
+        size   = $plusItem.Length
+        sha256 = $plusHash
+    }
+}
+$versionJson = $versionManifest | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText("$out\version.json", $versionJson, (New-Object System.Text.UTF8Encoding $false))
+Write-Host "Generated $out\version.json (versionCode=$verCode, versionName=$verName)"
 Write-Host "=== Both APKs built and signed successfully! ==="

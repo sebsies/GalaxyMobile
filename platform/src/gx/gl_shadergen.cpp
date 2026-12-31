@@ -66,7 +66,7 @@ vec4 sampleUiTex(sampler2D t, vec2 uv) {
     vec2 dx = dFdx(uvPx);
     vec2 dy = dFdy(uvPx);
     vec4 baseSample = texture(t, uv);
-    float texelsPerPx = max(length(dx), length(dy));
+    float texelsPerPx = sqrt(max(dot(dx, dx), dot(dy, dy)));
     if (vrFlags.y == 0 || tsz.x < 8.0 || tsz.y < 8.0 || texelsPerPx >= 0.85 || texelsPerPx < 0.04) {
         return baseSample;
     }

@@ -317,9 +317,9 @@ int getDesiredTargetHeight(const MobileApp& a) {
         case 0: return 720;                                                   // Low: 720p HD
         case 1: return 900;                                                   // Medium: 900p HD+
         case 3: return std::max(1080, a.screenHeight);                        // Ultra: Native (QHD+/1440p+)
-        case 2:                                                               // High: 1080p / 1440p
+        case 2:                                                               // High: true 1080p (capped to avoid 1440p fillrate hit)
         default:
-            return (a.screenHeight > 1080) ? std::min(a.screenHeight, 1440) : 1080;
+            return 1080;
     }
 }
 
@@ -327,12 +327,13 @@ void updateViewport(MobileApp& a);
 
 static void presentGameImage(MobileApp& a) {
     updateViewport(a);
-    // Direct high-quality blit
+    // Exact 1:1 native match can use GL_NEAREST to skip 4-tap bilinear filtering on mobile tilers
+    GLenum filter = (a.efbTarget.width == a.vpW && a.efbTarget.height == a.vpH) ? GL_NEAREST : GL_LINEAR;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, a.efbTarget.fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glBlitFramebuffer(0, 0, a.efbTarget.width, a.efbTarget.height,
                       a.vpX, a.vpY, a.vpX + a.vpW, a.vpY + a.vpH,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                      GL_COLOR_BUFFER_BIT, filter);
 }
 
 void updateViewport(MobileApp& a) {
@@ -1424,6 +1425,8 @@ void onAppCmd(android_app* app, int32_t cmd) {
 
 }  // namespace
 
+extern "C" void port_updater_init(void);
+
 extern "C" __attribute__((visibility("default"))) void port_android_main(struct android_app* app, uintptr_t windowBase, size_t windowSize) {
     LOGI("==================================================");
     LOGI("GalaxyMobile: Native flat-screen mobile initialized");
@@ -1476,6 +1479,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
     mobile_ui::get().setPlusEdition(isPlus);
     mobile_haptics::init(app->activity->vm, app->activity->clazz);
     mobile_perf::init(app->activity->vm, app->activity->clazz);
+    port_updater_init();
     port_net_init();
     port_skip_set_hold_seconds(3.0f);
     LOGI("GalaxyMobile edition detected: %s (internalDataPath: %s, externalPath: %s)", isPlus ? "GalaxyMobile+" : "GalaxyMobile (Standard)", internalPath.c_str(), externalPath.c_str());
@@ -1723,11 +1727,14 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glDepthMask(GL_TRUE);
 
-            // Clear black pillarbox borders
-            glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
+            // Update viewport first so Fullscreen Hor+ skips redundant full-screen backbuffer clear
+            updateViewport(a);
+            if (a.vpX > 0 || a.vpY > 0 || a.vpW < a.screenWidth || a.vpH < a.screenHeight) {
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
 
-            // Present game image to viewport (blitted or Ultra post-processing shader)
+            // Present game image to viewport (exact 1:1 blit or scaled linear blit)
             presentGameImage(a);
 
             // Track rolling game frame rate every 0.5s
@@ -1795,7 +1802,7 @@ extern "C" __attribute__((visibility("default"))) void port_android_main(struct 
                     int64_t waitMs = (a.nextRenderFrameNs - nowRenderNs) / 1000000ll;
                     nextPollTimeoutMs = (int)std::max<int64_t>(1, std::min<int64_t>(4, waitMs));
                 } else {
-                    nextPollTimeoutMs = 2;
+                    nextPollTimeoutMs = 4;
                 }
             }
         }
@@ -2381,6 +2388,132 @@ void port_open_url(const char* url) {
     env->DeleteLocalRef(classLoader);
     env->DeleteLocalRef(actClass);
 
+    if (attached) {
+        activity->vm->DetachCurrentThread();
+    }
+}
+
+static void callUpdaterMethod(const char* methodName) {
+    if (!gMobile.android || !gMobile.android->activity) return;
+    ANativeActivity* activity = gMobile.android->activity;
+    if (!activity->vm || !activity->clazz) return;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+            attached = true;
+        }
+    }
+    if (!env) return;
+
+    jclass actClass = env->GetObjectClass(activity->clazz);
+    jmethodID getCL = env->GetMethodID(actClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject cl = env->CallObjectMethod(activity->clazz, getCL);
+    jclass clClass = env->FindClass("java/lang/ClassLoader");
+    jmethodID loadClass = env->GetMethodID(clClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jstring clsName = env->NewStringUTF("com.galaxy.installer.AppUpdater");
+    jclass updaterClass = (jclass)env->CallObjectMethod(cl, loadClass, clsName);
+    if (env->ExceptionCheck() || !updaterClass) {
+        env->ExceptionClear();
+    } else {
+        jmethodID m = env->GetStaticMethodID(updaterClass, methodName, "(Landroid/app/Activity;)V");
+        if (m) {
+            env->CallStaticVoidMethod(updaterClass, m, activity->clazz);
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(updaterClass);
+    }
+    env->DeleteLocalRef(clsName);
+    env->DeleteLocalRef(clClass);
+    env->DeleteLocalRef(cl);
+    env->DeleteLocalRef(actClass);
+    if (attached) {
+        activity->vm->DetachCurrentThread();
+    }
+}
+
+extern "C" void port_updater_init(void) { callUpdaterMethod("init"); }
+extern "C" void port_updater_check(void) { callUpdaterMethod("checkForUpdate"); }
+extern "C" void port_updater_download(void) { callUpdaterMethod("startDownload"); }
+extern "C" void port_updater_cancel(void) { callUpdaterMethod("cancelDownload"); }
+extern "C" void port_updater_install(void) { callUpdaterMethod("installUpdate"); }
+
+extern "C" void port_updater_get_status(int* outState, int* outPercent, int* outRemoteCode,
+                                        char* outVer, int verSz,
+                                        long long* outDone, long long* outTotal,
+                                        char* outMsg, int msgSz,
+                                        char* outChangelog, int logSz) {
+    if (outState) *outState = 0;
+    if (outPercent) *outPercent = 0;
+    if (outRemoteCode) *outRemoteCode = 0;
+    if (outVer && verSz > 0) outVer[0] = '\0';
+    if (outDone) *outDone = 0;
+    if (outTotal) *outTotal = 0;
+    if (outMsg && msgSz > 0) outMsg[0] = '\0';
+    if (outChangelog && logSz > 0) outChangelog[0] = '\0';
+
+    if (!gMobile.android || !gMobile.android->activity) return;
+    ANativeActivity* activity = gMobile.android->activity;
+    if (!activity->vm || !activity->clazz) return;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (activity->vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+            attached = true;
+        }
+    }
+    if (!env) return;
+
+    jclass actClass = env->GetObjectClass(activity->clazz);
+    jmethodID getCL = env->GetMethodID(actClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject cl = env->CallObjectMethod(activity->clazz, getCL);
+    jclass clClass = env->FindClass("java/lang/ClassLoader");
+    jmethodID loadClass = env->GetMethodID(clClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jstring clsName = env->NewStringUTF("com.galaxy.installer.AppUpdater");
+    jclass updaterClass = (jclass)env->CallObjectMethod(cl, loadClass, clsName);
+    if (env->ExceptionCheck() || !updaterClass) {
+        env->ExceptionClear();
+    } else {
+        jmethodID m = env->GetStaticMethodID(updaterClass, "getStatus", "(Landroid/app/Activity;)Ljava/lang/String;");
+        if (m) {
+            jstring js = (jstring)env->CallStaticObjectMethod(updaterClass, m, activity->clazz);
+            if (js && !env->ExceptionCheck()) {
+                const char* utf = env->GetStringUTFChars(js, nullptr);
+                if (utf) {
+                    // Format: state\tpercent\tremoteCode\tverName\tbytesDone\tbytesTotal\tmsg\tchangelog
+                    const char* p = utf;
+                    auto nextField = [&](char* dst, int maxLen) {
+                        const char* tab = strchr(p, '\t');
+                        size_t len = tab ? (size_t)(tab - p) : strlen(p);
+                        if (dst && maxLen > 0) {
+                            size_t cp = (len < (size_t)(maxLen - 1)) ? len : (size_t)(maxLen - 1);
+                            memcpy(dst, p, cp);
+                            dst[cp] = '\0';
+                        }
+                        p = tab ? (tab + 1) : (p + len);
+                    };
+                    char tmp[64];
+                    nextField(tmp, sizeof(tmp)); if (outState) *outState = atoi(tmp);
+                    nextField(tmp, sizeof(tmp)); if (outPercent) *outPercent = atoi(tmp);
+                    nextField(tmp, sizeof(tmp)); if (outRemoteCode) *outRemoteCode = atoi(tmp);
+                    nextField(outVer, verSz);
+                    nextField(tmp, sizeof(tmp)); if (outDone) *outDone = strtoll(tmp, nullptr, 10);
+                    nextField(tmp, sizeof(tmp)); if (outTotal) *outTotal = strtoll(tmp, nullptr, 10);
+                    nextField(outMsg, msgSz);
+                    nextField(outChangelog, logSz);
+                    env->ReleaseStringUTFChars(js, utf);
+                }
+                env->DeleteLocalRef(js);
+            } else if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+        }
+        env->DeleteLocalRef(updaterClass);
+    }
+    env->DeleteLocalRef(clsName);
+    env->DeleteLocalRef(clClass);
+    env->DeleteLocalRef(cl);
+    env->DeleteLocalRef(actClass);
     if (attached) {
         activity->vm->DetachCurrentThread();
     }

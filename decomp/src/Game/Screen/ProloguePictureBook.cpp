@@ -10,6 +10,7 @@
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 extern "C" int port_has_controller(void);
+extern "C" int port_skip_fast_forwarding(void);
 extern "C" void port_game_set_storybook_state(int active, int waitingForTap, float normX, float normY);
 #endif
 
@@ -86,6 +87,16 @@ void ProloguePictureBook::exeActive() {
 void ProloguePictureBook::exePlaying() {
     J3DFrameCtrl* animCtrl = MR::getAnimCtrl(this, 0);
 
+#ifdef TARGET_PC
+    if (port_skip_fast_forwarding() != 0) {
+        mIconAButton->kill();
+        ::updateStorybookOverlayState(this, false, false);
+        animCtrl->setRate(1.0f);
+        setNerve(GET_NERVE(ProloguePictureBook, ProloguePictureBookEnd));
+        return;
+    }
+#endif
+
     if (MR::isAnimStopped(this, 0)) {
         setNerve(GET_NERVE(ProloguePictureBook, ProloguePictureBookEnd));
     } else {
@@ -110,6 +121,13 @@ void ProloguePictureBook::exePlaying() {
 void ProloguePictureBook::exeKeyWait() {
     J3DFrameCtrl* animCtrl = MR::getAnimCtrl(this, 0);
 #ifdef TARGET_PC
+    if (port_skip_fast_forwarding() != 0) {
+        mIconAButton->kill();
+        ::updateStorybookOverlayState(this, false, false);
+        animCtrl->setRate(1.0f);
+        setNerve(GET_NERVE(ProloguePictureBook, ProloguePictureBookEnd));
+        return;
+    }
     const bool hasPad = (port_has_controller() != 0);
 #endif
 

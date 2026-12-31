@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.galaxy.mobile.plus"
-    android:versionCode="23"
-    android:versionName="0.8.0 beta"
+    android:versionCode="24"
+    android:versionName="0.8.0 stable"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -82,5 +83,13 @@
             android:authorities="com.galaxy.mobile.plus.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <receiver
+            android:name="com.galaxy.installer.UpdateStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

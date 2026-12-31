@@ -15,7 +15,7 @@ def blk_bem1(b, o):
 
 def blk_bsp1(b, o):
     flags = u32(b, o + 0x08)
-    prm_off, env_off = s16(b, o + 0x0C), s16(b, o + 0x0E)
+    prm_off, env_off = u16(b, o + 0x0C), u16(b, o + 0x0E)
     clr_flg, prm_num, env_num = b[o + 0x21], b[o + 0x22], b[o + 0x23]
     sw32(b, o + 0x08)
     sw16(b, o + 0x0C, 2)

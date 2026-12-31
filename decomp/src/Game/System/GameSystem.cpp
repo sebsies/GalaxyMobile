@@ -243,6 +243,9 @@ void GameSystem::frameLoop() {
                 break;
             }
         } while (port_skip_fast_forwarding() && port_host_time_ns() - start < 12000000);
+        port_perf_frame_work_done();
+        MainLoopFramework::sManager->waitForRetrace();
+        return;
     }
 #endif
 #endif

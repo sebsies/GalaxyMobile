@@ -79,6 +79,7 @@ static std::atomic<int> sStorybookActive{0};
 static std::atomic<int> sStorybookWaitTap{0};
 static std::atomic<float> sStorybookTapX{0.773f};
 static std::atomic<float> sStorybookTapY{0.50f};
+static std::atomic<int> sPrologueActive{0};
 
 static int isInteractiveMenuPointerMode(int mode) {
     switch (mode) {
@@ -140,10 +141,20 @@ extern "C" void port_game_get_hud_info(PortGameHudInfo* outInfo) {
     *outInfo = sHudInfo;
     int pauseSel = sPauseMenuSelecting.load(std::memory_order_relaxed);
     int ptrMode = sPointerMode.load(std::memory_order_relaxed);
+    int prologue = sPrologueActive.load(std::memory_order_relaxed);
     outInfo->pauseMenuSelecting = pauseSel;
     outInfo->pointerMode = ptrMode;
     outInfo->onTitleScreen = (ptrMode == 4) ? 1 : 0;
     outInfo->inMenuMode = (pauseSel || isInteractiveMenuPointerMode(ptrMode)) ? 1 : 0;
+    // Keep on-screen controls hidden during boot, scene loads, logo, storybook, and prologue cutscenes
+    // without hijacking touches as menu pointer clicks (inMenuMode stays untouched).
+    if (prologue != 0 || ptrMode < 0 || ptrMode == 3 || ptrMode == 9) {
+        outInfo->inGame = 0;
+    }
+}
+
+extern "C" void port_game_set_prologue_active(int active) {
+    sPrologueActive.store(active ? 1 : 0, std::memory_order_relaxed);
 }
 
 extern "C" void port_game_request_return_action(int action) {

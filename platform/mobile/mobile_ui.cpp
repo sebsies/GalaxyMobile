@@ -17,6 +17,7 @@
 
 #include "xr/ui_font.h"
 #include "smg_ui_assets.h"
+#include "author_avatar.h"
 #include "port/port.h"
 #include "mobile_haptics.h"
 #include "mobile_perf.h"
@@ -28,6 +29,16 @@ extern "C" void port_game_get_storybook_state(int* outActive, int* outWaitingFor
 extern "C" void port_skip_set_touch_held(int held);
 extern "C" void port_skip_set_suppress_a(int suppress);
 extern "C" int port_skip_get_context(void);
+extern "C" void port_updater_init(void);
+extern "C" void port_updater_check(void);
+extern "C" void port_updater_download(void);
+extern "C" void port_updater_cancel(void);
+extern "C" void port_updater_install(void);
+extern "C" void port_updater_get_status(int* outState, int* outPercent, int* outRemoteCode,
+                                        char* outVer, int verSz,
+                                        long long* outDone, long long* outTotal,
+                                        char* outMsg, int msgSz,
+                                        char* outChangelog, int logSz);
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MobileUI", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MobileUI", __VA_ARGS__)
@@ -147,6 +158,7 @@ enum UiHitKind {
     HIT_SEG_TILT_MODE,
     HIT_TOGGLE_POINTER_PASSTHROUGH,
     HIT_STEP_HUD_SPREAD,
+    HIT_STEP_FONT_SCALE,
     HIT_SLIDER_SENSITIVITY,
     HIT_SEG_ASPECT_MODE,
     HIT_TOGGLE_CAMERA_CUTOUT,
@@ -221,6 +233,11 @@ enum UiHitKind {
     HIT_SLIDER_PAD_TRIG,
     HIT_VIB_SELECT,
     HIT_VIB_TEST,
+    HIT_OPEN_URL,
+    HIT_UPDATE_CHECK,
+    HIT_UPDATE_DOWNLOAD,
+    HIT_UPDATE_CANCEL,
+    HIT_UPDATE_INSTALL,
     HIT_OPEN_SETUP,
     HIT_SETUP_START,
     HIT_SETUP_PREV,
@@ -828,6 +845,7 @@ void Settings::load(const std::string& path) {
             else if (!strcmp(key, "btn_plus_offset_x")) btnPlusOffsetX = val;
             else if (!strcmp(key, "btn_plus_offset_y")) btnPlusOffsetY = val;
             else if (!strcmp(key, "hud_spread")) hudSpread = std::max(0.65f, std::min(1.35f, val));
+            else if (!strcmp(key, "font_scale")) fontScale = std::max(0.75f, std::min(1.35f, val));
             else if (!strcmp(key, "show_dpad")) showDpad = (val > 0.5f);
             else if (!strcmp(key, "dpad_on_right")) dpadOnRight = (val > 0.5f);
             else if (!strcmp(key, "dpad_offset_x")) dpadOffsetX = val;
@@ -919,6 +937,7 @@ void Settings::save(const std::string& path) const {
     fprintf(f, "btn_plus_offset_x=%.1f\n", btnPlusOffsetX);
     fprintf(f, "btn_plus_offset_y=%.1f\n", btnPlusOffsetY);
     fprintf(f, "hud_spread=%.2f\n", hudSpread);
+    fprintf(f, "font_scale=%.2f\n", fontScale);
     fprintf(f, "show_dpad=%d\n", showDpad ? 1 : 0);
     fprintf(f, "dpad_on_right=%d\n", dpadOnRight ? 1 : 0);
     fprintf(f, "dpad_offset_x=%.1f\n", dpadOffsetX);
@@ -1050,6 +1069,9 @@ bool UIOverlay::needsRedraw() {
     if (mSettingsOpen && mInstallerMode != 0) {
         return true;
     }
+    if (mSettingsOpen && mSettingsTab == (mPlusEdition ? 5 : 3)) {
+        return true;
+    }
     if (mMenuClickEndNs != 0) {
         return true;
     }
@@ -1098,7 +1120,7 @@ bool UIOverlay::needsRedraw() {
         int sf = 0;
         unsigned sc = 0;
         port_skip_indicator(&sp, &sf, &sc);
-        if (sp > 0.005f || sf != 0 || mSkipUiAlpha > 0.01f || mSkipCompletePop > 0.01f ||
+        if (sp > 0.005f || sf != 0 || mSkipUiAlpha > 0.01f || mSkipBlackFade > 0.01f || mSkipCompletePop > 0.01f ||
             mSkipStarPop[0] > 0.01f || mSkipStarPop[1] > 0.01f || mSkipStarPop[2] > 0.01f ||
             mFpsPopAnim > 0.01f || mMonitorPopAnim > 0.01f ||
             (mSkipCompleteUntilNs != 0 && monotonicNowNs() < mSkipCompleteUntilNs)) {
@@ -1682,6 +1704,39 @@ static MonitorLayout calcMonitorLayout(const Settings& s, float fs, float uiScal
     outBaseW = (fpsScale > 0.001f) ? (m.totalW / fpsScale) : m.totalW;
     return m;
 }
+static MonitorLayout calcMonitorLayoutCached(const Settings& s, float fs, float uiScale, float fpsScale,
+                                             int screenW, bool hasSmg, smg_ui::AssetPack& smg, float& outBaseW) {
+    struct CacheKey {
+        int screenW;
+        int flags;
+        int fpsScalePct;
+        int uiScaleX100;
+        bool hasSmg;
+        unsigned int perfVer;
+        bool operator==(const CacheKey& o) const {
+            return screenW == o.screenW && flags == o.flags && fpsScalePct == o.fpsScalePct &&
+                   uiScaleX100 == o.uiScaleX100 && hasSmg == o.hasSmg && perfVer == o.perfVer;
+        }
+    };
+    const mobile_perf::PerfStats ps = mobile_perf::getStats();
+    int flags = (s.fpsShowFps ? 1 : 0) | (s.fpsShowCpuUsage ? 2 : 0) | (s.fpsShowGpuUsage ? 4 : 0) |
+                (s.fpsShowCpuTemp ? 8 : 0) | (s.fpsShowGpuTemp ? 16 : 0) | (s.fpsShowBattTemp ? 32 : 0) |
+                (s.fpsShowBattPct ? 64 : 0) | (s.fpsTempFahrenheit ? 128 : 0);
+    CacheKey key{
+        screenW, flags, (int)lroundf(fpsScale * 100.0f), (int)lroundf(uiScale * 100.0f), hasSmg, ps.version
+    };
+    static bool sValid = false;
+    static CacheKey sKey{};
+    static MonitorLayout sLayout{};
+    static float sBaseW = 90.0f;
+    if (!sValid || !(key == sKey)) {
+        sLayout = calcMonitorLayout(s, fs, uiScale, fpsScale, screenW, hasSmg, smg, sBaseW);
+        sKey = key;
+        sValid = true;
+    }
+    outBaseW = sBaseW;
+    return sLayout;
+}
 } // namespace
 
 void UIOverlay::computeFpsRect(int screenW, int screenH, float& outX, float& outY, float& outW, float& outH, float& outBaseW) const {
@@ -1693,7 +1748,7 @@ void UIOverlay::computeFpsRect(int screenW, int screenH, float& outX, float& out
 
     smg_ui::AssetPack& smg = smg_ui::AssetPack::get();
     bool hasSmg = smg.ensureLoaded();
-    MonitorLayout ml = calcMonitorLayout(mSettings, fs, uiScale, fpsScale, screenW, hasSmg, smg, outBaseW);
+    MonitorLayout ml = calcMonitorLayoutCached(mSettings, fs, uiScale, fpsScale, screenW, hasSmg, smg, outBaseW);
     outW = ml.totalW;
     outH = ml.totalH;
 
@@ -1793,6 +1848,16 @@ bool UIOverlay::init() {
     glGenTextures(1, &mFontTex);
     glBindTexture(GL_TEXTURE_2D, mFontTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, face.width, face.height, 0, GL_RED, GL_UNSIGNED_BYTE, coverage.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &mAuthorAvatarTex);
+    glBindTexture(GL_TEXTURE_2D, mAuthorAvatarTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kAuthorAvatarSize, kAuthorAvatarSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, kAuthorAvatarRGBA);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -2524,8 +2589,52 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                 port_play_ui_se(PORT_UI_SE_DECIDE);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
                 return;
+            case HIT_OPEN_URL: {
+                static const char* kAboutUrls[] = {
+                    "https://github.com/sebsies",                                  // 0: Profile
+                    "https://github.com/sebsies/GalaxyMobile",                     // 1: Repo
+                    "https://github.com/sebsies/GalaxyMobile/releases/latest",     // 2: Latest Release
+                    "https://github.com/sebsies/GalaxyMobile/releases",            // 3: All Releases
+                    "https://ko-fi.com/sebsies",                                   // 4: Ko-fi
+                    "https://github.com/bigmak94/GalaxyQuest",                     // 5: GalaxyQuest
+                    "https://github.com/SMGCommunity/Petari",                      // 6: Petari
+                    "https://github.com/GPUOpen-Effects/FidelityFX-CAS",           // 7: FidelityFX CAS
+                    "https://github.com/rsms/inter"                                // 8: Inter Font
+                };
+                int n = (int)(sizeof(kAboutUrls) / sizeof(kAboutUrls[0]));
+                if (hb.arg0 >= 0 && hb.arg0 < n) {
+                    port_open_url(kAboutUrls[hb.arg0]);
+                    port_play_ui_se(PORT_UI_SE_DECIDE);
+                    mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                }
+                return;
+            }
             case HIT_OPEN_SETUP:
                 openSetupWizard();
+                return;
+            case HIT_UPDATE_CHECK:
+                port_updater_check();
+                port_play_ui_se(PORT_UI_SE_DECIDE);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mDirty = true;
+                return;
+            case HIT_UPDATE_DOWNLOAD:
+                port_updater_download();
+                port_play_ui_se(PORT_UI_SE_DECIDE);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mDirty = true;
+                return;
+            case HIT_UPDATE_CANCEL:
+                port_updater_cancel();
+                port_play_ui_se(PORT_UI_SE_CANCEL);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mDirty = true;
+                return;
+            case HIT_UPDATE_INSTALL:
+                port_updater_install();
+                port_play_ui_se(PORT_UI_SE_DECIDE);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                mDirty = true;
                 return;
             case HIT_TAB:
                 if (hb.arg0 != mSettingsTab) {
@@ -2678,6 +2787,18 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
                     mSettings.hudSpread = std::min(1.35f, mSettings.hudSpread + 0.05f);
                 } else {
                     mSettings.hudSpread = 1.0f;
+                }
+                port_play_ui_se(PORT_UI_SE_TICK);
+                mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
+                saveNow = true;
+                break;
+            case HIT_STEP_FONT_SCALE:
+                if (hb.arg0 < 0) {
+                    mSettings.fontScale = std::max(0.75f, mSettings.fontScale - 0.05f);
+                } else if (hb.arg0 > 0) {
+                    mSettings.fontScale = std::min(1.35f, mSettings.fontScale + 0.05f);
+                } else {
+                    mSettings.fontScale = 1.0f;
                 }
                 port_play_ui_se(PORT_UI_SE_TICK);
                 mobile_haptics::trigger(mobile_haptics::HapticType::Tick);
@@ -3520,8 +3641,13 @@ bool UIOverlay::handleInput(const AInputEvent* event, PortPadState& pad,
     // Only captures fresh touches during active gameplay!
     PortGameHudInfo liveTouchHud{};
     port_game_get_hud_info(&liveTouchHud);
+    int sbTouchActive = 0, sbTouchWait = 0;
+    float sbTouchX = 0.773f, sbTouchY = 0.50f;
+    port_game_get_storybook_state(&sbTouchActive, &sbTouchWait, &sbTouchX, &sbTouchY);
+    (void)sbTouchWait; (void)sbTouchX; (void)sbTouchY;
     bool controlsActive = mSettings.showControls && (liveTouchHud.inGame != 0) &&
-                          !liveTouchHud.inMenuMode && !liveTouchHud.onTitleScreen && !liveTouchHud.pauseMenuSelecting;
+                          !liveTouchHud.inMenuMode && !liveTouchHud.onTitleScreen &&
+                          !liveTouchHud.pauseMenuSelecting && !sbTouchActive;
     bool passthrough = mSettings.pointerPassthroughControls;
     float btnHitMult = passthrough ? 1.0f : 1.55f;
     float plusHitMult = passthrough ? 1.0f : 1.85f;
@@ -3818,10 +3944,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     updateSwAnim(mSwAnimInvertRightY, mSettings.padInvertRightY);
     updateSwAnim(mSwAnimPointerPassthrough, mSettings.pointerPassthroughControls);
 
-    int numTabs = mPlusEdition ? 5 : 3;
+    int numTabs = mPlusEdition ? 6 : 4;
     if (mSettingsTab < 0 || mSettingsTab >= numTabs) mSettingsTab = 0;
 
-    if ((mSettingsOpen && (mInstallerMode != 0 || mSettingsTab == (numTabs - 1) || (mPlusEdition && mSettingsTab == 2))) ||
+    if ((mSettingsOpen && (mInstallerMode != 0 || mSettingsTab == (numTabs - 2) || (mPlusEdition && mSettingsTab == 2))) ||
         mSetupOpen) {
         if (mLastStatusProbeNs == 0 || (now - mLastStatusProbeNs) >= 2000000000LL) {
             mCachedHasSave = (port_has_save_data() != 0);
@@ -3895,11 +4021,24 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     mCurTevBG = 0.0f;
     mCurTevBB = 0.0f;
     mCurAdditive = false;
+    mCurScissor = false;
+    mCurScX = mCurScY = mCurScW = mCurScH = 0;
+
+    auto setScissorRect = [&](bool enable, int x = 0, int y = 0, int sw = 0, int sh = 0) {
+        mCurScissor = enable;
+        mCurScX = x;
+        mCurScY = y;
+        mCurScW = sw;
+        mCurScH = sh;
+    };
 
     auto setBatch = [&](unsigned int tex, float br, float bg, float bb, bool additive = false) {
-        if (mBatches.empty() || mCurBatchTex != tex || mCurAdditive != additive ||
+        bool scChanged = mBatches.empty() || mBatches.back().scissor != mCurScissor ||
+                         (mCurScissor && (mBatches.back().scX != mCurScX || mBatches.back().scY != mCurScY ||
+                                          mBatches.back().scW != mCurScW || mBatches.back().scH != mCurScH));
+        if (scChanged || mCurBatchTex != tex || mCurAdditive != additive ||
             fabsf(mCurTevBR - br) > 0.002f || fabsf(mCurTevBG - bg) > 0.002f || fabsf(mCurTevBB - bb) > 0.002f) {
-            mBatches.push_back({tex, br, bg, bb, additive, verts.size(), 0});
+            mBatches.push_back({tex, br, bg, bb, additive, mCurScissor, mCurScX, mCurScY, mCurScW, mCurScH, verts.size(), 0});
             mCurBatchTex = tex;
             mCurTevBR = br;
             mCurTevBG = bg;
@@ -4154,10 +4293,12 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
     };
 
     const ui_font::Face& face = ui_font::kFaces[0];
+    float uiFontMul = 1.0f;
     // Single uniform SMG font (MessageFont26.brfnt) across all labels/tabs/buttons/titles
     // matching Nintendo's real PauseMenu / BackButton / SysInfoWindow / FileSelect .brlyt files.
     auto measureUiText = [&](const char* text, float sizeScale) -> float {
         if (!text || !*text) return 0.0f;
+        sizeScale *= uiFontMul;
         if (hasSmgAssets && smg.hasFont(smg_ui::FONT_MSG)) {
             return smg.font(smg_ui::FONT_MSG).measureText(text, sizeScale * 44.0f);
         }
@@ -4173,6 +4314,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
     auto drawText = [&](const char* text, float x, float baseline, float sizeScale, const Color& c, int align = 0) {
         if (!text || !*text) return;
+        const float origScale = sizeScale;
+        sizeScale *= uiFontMul;
+        // Keep text vertically centered around the same baseline when scaled by fontScale.
+        baseline += origScale * (uiFontMul - 1.0f) * 15.0f;
         if (hasSmgAssets && smg.hasFont(smg_ui::FONT_MSG)) {
             const auto& f = smg.font(smg_ui::FONT_MSG);
             float pxH = sizeScale * 44.0f;
@@ -4574,7 +4719,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         float fs = baseDpi * fpsScale;
 
         float dummyBase = 0.0f;
-        MonitorLayout ml = calcMonitorLayout(mSettings, fs, baseDpi, fpsScale, screenW, hasSmgAssets, smg, dummyBase);
+        MonitorLayout ml = calcMonitorLayoutCached(mSettings, fs, baseDpi, fpsScale, screenW, hasSmgAssets, smg, dummyBase);
         if (ml.count != mMonitorLastCount) {
             mMonitorLastCount = ml.count;
             mMonitorPopAnim = 1.0f;
@@ -5146,6 +5291,14 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             mSkipCompleteUntilNs = 0;
         }
         bool activeSkip = (skipProg > 0.005f) || (skipFwd != 0) || completeFlash;
+        float tgtBlack = (skipFwd != 0) ? 1.0f : 0.0f;
+        mSkipBlackFade += (tgtBlack - mSkipBlackFade) * (1.0f - expf((tgtBlack > mSkipBlackFade ? -30.0f : -8.0f) * dt));
+        if (fabsf(mSkipBlackFade - tgtBlack) < 0.01f) mSkipBlackFade = tgtBlack;
+        else mDirty = true;
+        if (mSkipBlackFade > 0.01f) {
+            addGradRect(0.0f, 0.0f, w, h, rgba(0.0f, 0.0f, 0.0f, mSkipBlackFade), rgba(0.0f, 0.0f, 0.0f, mSkipBlackFade));
+        }
+
         float tgtSkipAlpha = activeSkip ? 1.0f : 0.0f;
         mSkipUiAlpha += (tgtSkipAlpha - mSkipUiAlpha) * (1.0f - expf((tgtSkipAlpha > mSkipUiAlpha ? -20.0f : -12.0f) * dt));
         if (fabsf(mSkipUiAlpha - tgtSkipAlpha) < 0.01f) mSkipUiAlpha = tgtSkipAlpha;
@@ -5721,8 +5874,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
         // Clean soft dimmed backdrop letting the live game breathe subtly behind
         addGradRect(0.0f, 0.0f, w, h,
-                    rgba(0.04f, 0.11f, 0.19f, (liveHud.inGame ? 0.62f : 0.96f) * oa),
-                    rgba(0.07f, 0.17f, 0.28f, (liveHud.inGame ? 0.72f : 0.98f) * oa));
+                    rgba(0.04f, 0.11f, 0.19f, (liveHud.inGame ? 0.76f : 0.98f) * oa),
+                    rgba(0.07f, 0.17f, 0.28f, (liveHud.inGame ? 0.84f : 0.99f) * oa));
 
         // Exact Nintendo Wii Palette (from pausemenu.brlyt & sysinfowindow.brlyt)
         const Color cBlue       = rgba(0.0f, 0.59f, 0.96f, 1.0f);   // Active Wii sky-blue
@@ -5736,8 +5889,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         const Color cInk        = sc(rgba(0.227f, 0.259f, 0.306f, 1.0f)); // #3A424E charcoal
         const Color cMuted      = sc(rgba(0.38f, 0.45f, 0.53f, 1.0f));    // slate subtitle
         const Color cDivider    = sc(rgba(0.71f, 0.82f, 0.92f, 0.80f));   // soft ice hairline
-        const Color cStageBand  = rgba(0.0f, 0.408f, 0.525f, 0.95f * oa); // #006886 PicStagebase
-        const Color cStageLine  = rgba(0.43f, 0.82f, 1.0f, 0.70f * oa);
+        const Color cStageBand  = rgba(0.0f, 0.408f, 0.525f, 1.0f * oa); // #006886 PicStagebase
+        const Color cStageLine  = rgba(0.43f, 0.82f, 1.0f, 0.76f * oa);
 
         float topBarH = 60.0f * uiScale;
         float botBarH = 48.0f * uiScale;
@@ -5750,7 +5903,8 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         float colX0 = (w - colW) * 0.5f;
         float colX1 = colX0 + colW;
         float padX = 24.0f * uiScale;
-        float rowH = 54.0f * uiScale;
+        float rowH = 54.0f * uiScale * (1.0f + std::max(0.0f, mSettings.fontScale - 1.0f) * 0.35f);
+        uiFontMul = mSettings.fontScale;
         float swW = 54.0f * uiScale, swH = 28.0f * uiScale;
 
         // Allow scrolling from anywhere vertically across the card zone
@@ -5794,8 +5948,13 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         };
 
         // ---------------------------------------------------------
-        // A. Scrollable Single-Column Content Area (drawn BEHIND top/bottom chrome)
+        // A. Scrollable Single-Column Content Area (hardware scissor-clipped!)
         // ---------------------------------------------------------
+        {
+            int scY0 = std::max(0, (int)floorf(h - deckBotY));
+            int scY1 = std::min(screenH, (int)ceilf(h - deckTopY));
+            setScissorRect(true, 0, scY0, screenW, std::max(0, scY1 - scY0));
+        }
         if (mWarpMenuOpen) {
             int matchingIdx[64];
             int matchingCount = 0;
@@ -6227,7 +6386,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowSeg(y3 + 1 * rowH, true, "Stick Layout", 216.0f * uiScale, kPadSwap, 2, mSettings.padSwapSticks ? 1 : 0, HIT_SEG_PAD_STICK_SWAP);
                 } else if (mSettingsTab == 1) {
                     // ---------- Display ----------
-                    float y = beginGroup("Screen & Quality", 6 * rowH);
+                    float y = beginGroup("Screen & Quality", 7 * rowH);
                     static const char* kAsp[3] = { "16:9", "4:3", "Full" };
                     drawRowSeg(y + 0 * rowH, false, "Aspect Ratio", 252.0f * uiScale, kAsp, 3, std::max(0, std::min(2, mSettings.aspectMode)), HIT_SEG_ASPECT_MODE);
                     drawRowToggle(y + 1 * rowH, true, "Camera Cutout", "Extend image into punch-hole area", mSwAnimCameraCutout, HIT_TOGGLE_CAMERA_CUTOUT);
@@ -6257,6 +6416,25 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                         pushDeckHit(ix0, by0 - 4.0f * uiScale, ix1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, -1);
                         pushDeckHit(rx0, by0 - 4.0f * uiScale, rx1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, 0);
                         pushDeckHit(ox0, by0 - 4.0f * uiScale, ox1, by1 + 4.0f * uiScale, HIT_STEP_HUD_SPREAD, 1);
+                    }
+                    {
+                        float ry = y + 6 * rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        float midY = ry + rowH * 0.5f;
+                        char fsLbl[36];
+                        snprintf(fsLbl, sizeof(fsLbl), "Font Size (%d%%)", (int)lroundf(mSettings.fontScale * 100.0f));
+                        drawText(fsLbl, colX0 + padX, midY + 6.0f * uiScale, 0.40f * uiScale, cInk, 0);
+                        float bw = 48.0f * uiScale, rstW = 68.0f * uiScale, gap = 8.0f * uiScale;
+                        float ox1 = colX1 - padX, ox0 = ox1 - bw;
+                        float rx1 = ox0 - gap,    rx0 = rx1 - rstW;
+                        float ix1 = rx0 - gap,    ix0 = ix1 - bw;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        drawPillLabelBtn(ix0, by0, ix1, by1, "-", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.40f);
+                        drawPillLabelBtn(rx0, by0, rx1, by1, "Reset", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.32f);
+                        drawPillLabelBtn(ox0, by0, ox1, by1, "+", false, cRimBlue, rgba(1, 1, 1, 1), rgba(0.24f, 0.28f, 0.34f, 1), 0.40f);
+                        pushDeckHit(ix0, by0 - 4.0f * uiScale, ix1, by1 + 4.0f * uiScale, HIT_STEP_FONT_SCALE, -1);
+                        pushDeckHit(rx0, by0 - 4.0f * uiScale, rx1, by1 + 4.0f * uiScale, HIT_STEP_FONT_SCALE, 0);
+                        pushDeckHit(ox0, by0 - 4.0f * uiScale, ox1, by1 + 4.0f * uiScale, HIT_STEP_FONT_SCALE, 1);
                     }
 
                     bool anyTempOn = mSettings.fpsShowCpuTemp || mSettings.fpsShowGpuTemp || mSettings.fpsShowBattTemp;
@@ -6404,7 +6582,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                         }
                     }
                     drawRowAction(y2 + (1 + std::max(1, numHosts)) * rowH, true, "Hotspot Gateway", "Connect directly to 192.168.43.1", "Connect", false, HIT_NET_DIRECT_CONNECT, 0, 110.0f);
-                } else {
+                } else if ((!mPlusEdition && mSettingsTab == 2) || (mPlusEdition && mSettingsTab == 4)) {
                     // ---------- System (Both Editions) ----------
                     int dataRows = mPlusEdition ? 1 : 2;
                     float y = beginGroup("Game Data", dataRows * rowH);
@@ -6428,12 +6606,177 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                     drawRowDualAction(y2 + rowH, true, mCachedHasSave ? "Save Data (Active)" : "Save Data (None)",
                                       "Export", false, HIT_EXPORT_SAVE, "Import", HIT_IMPORT_SAVE);
 
-                    float y3 = beginGroup("About & Support", 4 * rowH);
-                    drawRowAction(y3 + 0 * rowH, false, mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta",
-                                  "Check GitHub for the latest release", "Updates", true, HIT_CHECK_UPDATES, 0, 116.0f);
-                    drawRowAction(y3 + 1 * rowH, true, "Setup Wizard", "Replay the animated welcome setup", "Replay", false, HIT_OPEN_SETUP, 0, 110.0f);
-                    drawRowAction(y3 + 2 * rowH, true, "Support Development", "Donate on Ko-fi", "Ko-fi", false, HIT_DONATE, 0, 100.0f);
-                    drawRowAction(y3 + 3 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
+                    float y3 = beginGroup("Tools", 3 * rowH);
+                    drawRowAction(y3 + 0 * rowH, false, "Setup Wizard", "Replay the animated welcome setup", "Replay", false, HIT_OPEN_SETUP, 0, 110.0f);
+                    drawRowAction(y3 + 1 * rowH, true, "Diagnostics", "Share runtime debug log", "Share Log", false, HIT_SHARE_LOG, 0, 116.0f);
+                    drawRowAction(y3 + 2 * rowH, true, "About & Credits", "GitHub profile, links, releases & thanks", "Open", true, HIT_TAB, numTabs - 1, 106.0f);
+                } else {
+                    // ---------- About & Credits (Both Editions) ----------
+                    float profH = 104.0f * uiScale;
+                    float yp = beginGroup("Developer", profH);
+                    {
+                        float avSz = 70.0f * uiScale;
+                        float avCx = colX0 + padX + avSz * 0.5f;
+                        float avCy = yp + profH * 0.5f;
+                        Color avRim = mPlusEdition ? rgba(0.28f, 0.78f, 1.0f, 0.96f) : cGoldRim;
+                        drawCircle(avCx, avCy + 2.0f * uiScale, avSz * 0.5f + 3.0f * uiScale, sc(rgba(0.0f, 0.0f, 0.0f, 0.18f)));
+                        drawCircle(avCx, avCy, avSz * 0.5f + 3.2f * uiScale, sc(avRim));
+                        drawCircle(avCx, avCy, avSz * 0.5f + 0.8f * uiScale, sc(rgba(1.0f, 1.0f, 1.0f, 0.96f)));
+                        if (mAuthorAvatarTex) {
+                            drawSmgTexQuad(mAuthorAvatarTex,
+                                           avCx - avSz * 0.5f, avCy - avSz * 0.5f,
+                                           avCx + avSz * 0.5f, avCy + avSz * 0.5f,
+                                           0.0f, 0.0f, 1.0f, 1.0f,
+                                           rgba(1.0f, 1.0f, 1.0f, oa), 10.0f, rgba(0, 0, 0, 1));
+                        } else {
+                            drawCircle(avCx, avCy, avSz * 0.5f, sc(cBlue));
+                            drawText("S", avCx, avCy + 9.0f * uiScale, 0.55f * uiScale, sc(rgba(1, 1, 1, 1)), 1);
+                        }
+
+                        float tx = avCx + avSz * 0.5f + 18.0f * uiScale;
+                        drawText("sebs_", tx, yp + 34.0f * uiScale, 0.52f * uiScale, cInk, 0);
+                        drawText("@sebsies", tx, yp + 55.0f * uiScale, 0.31f * uiScale, sc(cBlue), 0);
+                        drawText("Android apps, ports, mini games & more", tx, yp + 77.0f * uiScale, 0.27f * uiScale, cMuted, 0);
+
+                        float bw = 96.0f * uiScale, bh = 34.0f * uiScale, gap = 8.0f * uiScale;
+                        float kx1 = colX1 - padX, kx0 = kx1 - bw;
+                        float gx1 = kx0 - gap,    gx0 = gx1 - bw;
+                        float by0 = avCy - bh * 0.5f, by1 = avCy + bh * 0.5f;
+                        drawPillLabelBtn(gx0, by0, gx1, by1, "GitHub", true, cBlue, cBlue, rgba(1, 1, 1, 1), 0.33f);
+                        drawPillLabelBtn(kx0, by0, kx1, by1, "Ko-fi", false, cGoldRim, cGoldFill, rgba(0.45f, 0.30f, 0.02f, 1.0f), 0.33f);
+                        pushDeckHit(gx0, by0 - 4.0f * uiScale, gx1, by1 + 4.0f * uiScale, HIT_OPEN_URL, 0);
+                        pushDeckHit(kx0, by0 - 4.0f * uiScale, kx1, by1 + 4.0f * uiScale, HIT_OPEN_URL, 4);
+                    }
+
+                    static int sUpdState = 0, sUpdPct = 0, sUpdCode = 0;
+                    static char sUpdVer[48] = {}, sUpdMsg[128] = {}, sUpdLog[192] = {};
+                    static long long sUpdDone = 0, sUpdTotal = 0;
+                    static int64_t sLastUpdPollNs = 0;
+                    if (sLastUpdPollNs == 0 || (now - sLastUpdPollNs) >= 200000000LL) {
+                        sLastUpdPollNs = now;
+                        port_updater_get_status(&sUpdState, &sUpdPct, &sUpdCode, sUpdVer, sizeof(sUpdVer),
+                                                &sUpdDone, &sUpdTotal, sUpdMsg, sizeof(sUpdMsg), sUpdLog, sizeof(sUpdLog));
+                    }
+                    int updState = sUpdState, updPct = sUpdPct, updCode = sUpdCode;
+                    const char* updVer = sUpdVer;
+                    const char* updMsg = sUpdMsg;
+                    const char* updLog = sUpdLog;
+                    long long updDone = sUpdDone, updTotal = sUpdTotal;
+                    (void)updCode;
+                    bool updHasBar = (updState == 4 || updState == 5 || updState == 7);
+                    bool updHasLog = (updState == 3 && updLog[0] != '\0');
+                    float updExtraH = (updHasBar ? 26.0f : 0.0f) + (updHasLog ? 20.0f : 0.0f);
+                    float yr = beginGroup("Repository & Releases", 4 * rowH + updExtraH * uiScale);
+                    drawRowAction(yr + 0 * rowH, false,
+                                  mPlusEdition ? "GalaxyMobile+ v0.8.0 stable" : "GalaxyMobile v0.8.0 stable",
+                                  "github.com/sebsies/GalaxyMobile",
+                                  "Open Repo", true, HIT_OPEN_URL, 1, 118.0f);
+                    {
+                        float ry = yr + 1 * rowH;
+                        drawRowDivider(colX0, colX1, ry);
+                        char updTitle[80];
+                        char updSub[160];
+                        const char* btnLbl = "Check";
+                        int btnHit = HIT_UPDATE_CHECK;
+                        bool btnAccent = true;
+                        float btnW = 112.0f;
+                        if (updState == 1) {
+                            snprintf(updTitle, sizeof(updTitle), "Checking for Updates...");
+                            snprintf(updSub, sizeof(updSub), "Fetching latest version.json");
+                            btnLbl = "Wait"; btnHit = HIT_NONE; btnAccent = false;
+                        } else if (updState == 2) {
+                            snprintf(updTitle, sizeof(updTitle), "Up to Date");
+                            snprintf(updSub, sizeof(updSub), "%s", updMsg[0] ? updMsg : "You have the latest version");
+                            btnLbl = "Check"; btnHit = HIT_UPDATE_CHECK; btnAccent = false;
+                        } else if (updState == 3) {
+                            snprintf(updTitle, sizeof(updTitle), "Update Available: %s", updVer[0] ? updVer : "New");
+                            if (updTotal > 0) snprintf(updSub, sizeof(updSub), "Download in background (%.1f MB)", (double)updTotal / (1024.0 * 1024.0));
+                            else snprintf(updSub, sizeof(updSub), "Ready to download in background");
+                            btnLbl = "Download"; btnHit = HIT_UPDATE_DOWNLOAD; btnAccent = true; btnW = 122.0f;
+                        } else if (updState == 4) {
+                            snprintf(updTitle, sizeof(updTitle), "Downloading %d%%", updPct);
+                            if (updTotal > 0) snprintf(updSub, sizeof(updSub), "%.1f / %.1f MB (keeps going in background)", (double)updDone / (1024.0 * 1024.0), (double)updTotal / (1024.0 * 1024.0));
+                            else snprintf(updSub, sizeof(updSub), "%s", updMsg[0] ? updMsg : "Downloading in background...");
+                            btnLbl = "Cancel"; btnHit = HIT_UPDATE_CANCEL; btnAccent = false; btnW = 104.0f;
+                        } else if (updState == 5) {
+                            snprintf(updTitle, sizeof(updTitle), "Verifying Update...");
+                            snprintf(updSub, sizeof(updSub), "Checking SHA-256 integrity");
+                            btnLbl = "Wait"; btnHit = HIT_NONE; btnAccent = false;
+                        } else if (updState == 6) {
+                            snprintf(updTitle, sizeof(updTitle), "Ready to Install: %s", updVer[0] ? updVer : "Update");
+                            snprintf(updSub, sizeof(updSub), "%s", updMsg[0] ? updMsg : "Verified - tap Install to update");
+                            btnLbl = "Install"; btnHit = HIT_UPDATE_INSTALL; btnAccent = true; btnW = 114.0f;
+                        } else if (updState == 7) {
+                            snprintf(updTitle, sizeof(updTitle), "Installing Update...");
+                            snprintf(updSub, sizeof(updSub), "%s", updMsg[0] ? updMsg : "Confirm system popup to finish");
+                            btnLbl = "Install"; btnHit = HIT_UPDATE_INSTALL; btnAccent = false; btnW = 114.0f;
+                        } else if (updState == 8) {
+                            snprintf(updTitle, sizeof(updTitle), "Update Notice");
+                            snprintf(updSub, sizeof(updSub), "%s", updMsg[0] ? updMsg : "Could not check for updates");
+                            btnLbl = "Retry"; btnHit = HIT_UPDATE_CHECK; btnAccent = true; btnW = 104.0f;
+                        } else {
+                            snprintf(updTitle, sizeof(updTitle), "App Update");
+                            snprintf(updSub, sizeof(updSub), "Download & install without leaving the app");
+                            btnLbl = "Check"; btnHit = HIT_UPDATE_CHECK; btnAccent = true; btnW = 112.0f;
+                        }
+                        float midY = ry + rowH * 0.5f;
+                        drawText(updTitle, colX0 + padX, ry + 23.0f * uiScale, 0.39f * uiScale, cInk, 0);
+                        drawText(updSub, colX0 + padX, ry + 41.5f * uiScale, 0.27f * uiScale, cMuted, 0);
+                        float bw = btnW * uiScale;
+                        float bx1 = colX1 - padX, bx0 = bx1 - bw;
+                        float by0 = midY - 17.0f * uiScale, by1 = midY + 17.0f * uiScale;
+                        Color rim = (updState == 6) ? cGoldRim : (btnAccent ? cBlue : cRimBlue);
+                        Color fill = (updState == 6) ? cGoldFill : (btnAccent ? cBlue : rgba(1, 1, 1, 1));
+                        Color tc = (updState == 6) ? rgba(0.45f, 0.30f, 0.02f, 1.0f) : (btnAccent ? rgba(1, 1, 1, 1) : rgba(0.24f, 0.28f, 0.34f, 1));
+                        drawPillLabelBtn(bx0, by0, bx1, by1, btnLbl, btnAccent && updState != 6, rim, fill, tc, 0.33f);
+                        if (btnHit != HIT_NONE) {
+                            pushDeckHit(bx0, by0 - 4.0f * uiScale, bx1, by1 + 4.0f * uiScale, btnHit);
+                        }
+                        if (updHasBar) {
+                            float barY = ry + rowH + 6.0f * uiScale;
+                            float frac = (updState == 4) ? std::max(0.02f, std::min(1.0f, updPct / 100.0f)) : 1.0f;
+                            drawRoundRect(colX0 + padX, barY, colX1 - padX, barY + 10.0f * uiScale, 5.0f * uiScale, sc(rgba(0.82f, 0.89f, 0.96f, 1.0f)));
+                            drawRoundRect(colX0 + padX, barY, colX0 + padX + (colW - padX * 2.0f) * frac, barY + 10.0f * uiScale, 5.0f * uiScale,
+                                          (updState == 5) ? sc(cGoldRim) : sc(cBlue));
+                        }
+                        if (updHasLog) {
+                            float logY = ry + rowH + (updHasBar ? 26.0f : 0.0f) * uiScale + 12.0f * uiScale;
+                            char lbuf[96];
+                            snprintf(lbuf, sizeof(lbuf), "New: %.84s", updLog);
+                            drawText(lbuf, colX0 + padX, logY, 0.255f * uiScale, sc(cBlue), 0);
+                        }
+                    }
+                    float rowOff = updExtraH * uiScale;
+                    drawRowAction(yr + 2 * rowH + rowOff, true, "All Releases",
+                                  "View changelogs & past beta builds",
+                                  "Releases", false, HIT_OPEN_URL, 3, 112.0f);
+                    drawRowAction(yr + 3 * rowH + rowOff, true, "Setup Wizard",
+                                  "Replay the animated welcome setup",
+                                  "Replay", false, HIT_OPEN_SETUP, 0, 110.0f);
+
+                    float yt = beginGroup("Special Thanks", 7 * rowH);
+                    drawRowAction(yt + 0 * rowH, false, "bigmak94 / GalaxyQuest",
+                                  "Original standalone VR & port foundation",
+                                  "GitHub", false, HIT_OPEN_URL, 5, 102.0f);
+                    drawRowAction(yt + 1 * rowH, true, "SMGCommunity / Petari",
+                                  "Super Mario Galaxy decompilation (CC0)",
+                                  "GitHub", false, HIT_OPEN_URL, 6, 102.0f);
+                    drawRowAction(yt + 2 * rowH, true, "AMD FidelityFX CAS",
+                                  "Contrast Adaptive Sharpening filter (MIT)",
+                                  "GitHub", false, HIT_OPEN_URL, 7, 102.0f);
+                    drawRowAction(yt + 3 * rowH, true, "The Inter Project",
+                                  "Inter Bold UI font (SIL OFL 1.1)",
+                                  "GitHub", false, HIT_OPEN_URL, 8, 102.0f);
+                    {
+                        auto drawCreditStatic = [&](float ry, const char* title, const char* sub) {
+                            drawRowDivider(colX0, colX1, ry);
+                            drawText(title, colX0 + padX, ry + 23.5f * uiScale, 0.39f * uiScale, cInk, 0);
+                            drawText(sub, colX0 + padX, ry + 42.0f * uiScale, 0.275f * uiScale, cMuted, 0);
+                        };
+                        drawCreditStatic(yt + 4 * rowH, "Nintendo", "Creators of Super Mario Galaxy");
+                        drawCreditStatic(yt + 5 * rowH, "Google Antigravity", "Gemini & Claude development assistance");
+                        drawCreditStatic(yt + 6 * rowH, "Community & Testers", "Everyone reporting bugs, testing & supporting!");
+                    }
                 }
             } else {
                 // ---------- Integrated Game Setup (1) & Mod Studio (2) ----------
@@ -6584,9 +6927,10 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         }
 
         // ---------------------------------------------------------
-        // B. Fixed Header Chrome (drawn ABOVE scrolled cards so zero leak!)
+        // B. Fixed Header Chrome (scissor disabled for full-bleed top/bottom bands)
         // ---------------------------------------------------------
-        drawRoundRect(0.0f, topBarH, w, deckTopY - 2.0f * uiScale, 0.0f, rgba(0.04f, 0.11f, 0.19f, 0.94f * oa));
+        setScissorRect(false);
+        drawRoundRect(0.0f, topBarH, w, deckTopY, 0.0f, rgba(0.04f, 0.11f, 0.19f, 0.96f * oa));
         drawRoundRect(0.0f, 0.0f, w, topBarH, 0.0f, cStageBand);
         drawRoundRect(0.0f, topBarH - 2.0f * uiScale, w, topBarH, 0.0f, cStageLine);
 
@@ -6676,13 +7020,14 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale, HIT_INST_MODE, t + 1);
             }
         } else {
-            const char* tabLbls[5];
+            const char* tabLbls[6];
             if (mPlusEdition) {
-                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "Mods"; tabLbls[3] = "Netplay"; tabLbls[4] = "System";
+                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "Mods"; tabLbls[3] = "Netplay"; tabLbls[4] = "System"; tabLbls[5] = "About";
             } else {
-                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "System";
+                tabLbls[0] = "Controls"; tabLbls[1] = "Display"; tabLbls[2] = "System"; tabLbls[3] = "About";
             }
-            float pillW = 126.0f * uiScale, tGap = 10.0f * uiScale;
+            float pillW = (mPlusEdition ? 114.0f : 126.0f) * uiScale;
+            float tGap = (mPlusEdition ? 8.0f : 10.0f) * uiScale;
             float totalW = numTabs * pillW + (numTabs - 1) * tGap;
             float tx = (w - totalW) * 0.5f;
             for (int t = 0; t < numTabs; t++) {
@@ -6691,7 +7036,7 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
                 drawPillLabelBtn(px0, ty0, px0 + pillW, ty0 + th, tabLbls[t], sel,
                                  sel ? rgba(1, 1, 1, 0.95f) : cRimBlue,
                                  sel ? cBlue : rgba(1, 1, 1, 0.96f),
-                                 sel ? rgba(1, 1, 1, 1.0f) : rgba(0.27f, 0.31f, 0.36f, 1.0f), 0.37f);
+                                 sel ? rgba(1, 1, 1, 1.0f) : rgba(0.27f, 0.31f, 0.36f, 1.0f), mPlusEdition ? 0.34f : 0.37f);
                 pushFixedHit(px0, ty0 - 4.0f * uiScale, px0 + pillW, ty0 + th + 4.0f * uiScale, HIT_TAB, t);
             }
         }
@@ -6704,33 +7049,9 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
         drawRoundRect(0.0f, botY, w, h, 0.0f, cStageBand);
         drawRoundRect(0.0f, botY - 2.0f * uiScale, w, botY, 0.0f, cStageLine);
 
-        if (liveHud.inGame) {
-            bool isLuigi = mPlusEdition && (mSettings.playerCharacter != 0);
-            smg_ui::TexId icons[4] = {
-                smg_ui::TEX_ICON_STAR,
-                isLuigi ? smg_ui::TEX_ICON_LUIGI : smg_ui::TEX_ICON_MARIO,
-                smg_ui::TEX_ICON_COIN,
-                smg_ui::TEX_ICON_STAR_PIECE
-            };
-            int vals[4] = { liveHud.stars, liveHud.lives, liveHud.coins, liveHud.starPieces };
-            float span = std::min(w - 80.0f * uiScale, 760.0f * uiScale);
-            float xStart = (w - span) * 0.5f + span * 0.125f;
-            float step = span * 0.25f;
-            float iy = botY + botBarH * 0.5f;
-            for (int i = 0; i < 4; i++) {
-                float ix = xStart + i * step - 20.0f * uiScale;
-                if (!drawSmgIcon(icons[i], ix, iy, 28.0f * uiScale, oa)) {
-                    drawStar(ix, iy, 10.0f * uiScale, rgba(1, 0.86f, 0.22f, oa), 0.0f);
-                }
-                char cBuf[24];
-                snprintf(cBuf, sizeof(cBuf), "x %d", vals[i]);
-                drawText(cBuf, ix + 22.0f * uiScale, iy + 8.0f * uiScale + 1.5f * uiScale, 0.42f * uiScale, rgba(0, 0, 0, 0.36f * oa), 0);
-                drawText(cBuf, ix + 22.0f * uiScale, iy + 8.0f * uiScale, 0.42f * uiScale, rgba(1, 1, 1, oa), 0);
-            }
-        } else {
-            const char* foot = mPlusEdition ? "GalaxyMobile+ v0.8.0 beta" : "GalaxyMobile v0.8.0 beta";
-            drawText(foot, w * 0.5f, botY + botBarH * 0.5f + 6.5f * uiScale, 0.36f * uiScale, rgba(0.88f, 0.96f, 1.0f, 0.90f * oa), 1);
-        }
+        const char* foot = mPlusEdition ? "GalaxyMobile+ v0.8.0 stable" : "GalaxyMobile v0.8.0 stable";
+        drawText(foot, w * 0.5f, botY + botBarH * 0.5f + 6.5f * uiScale, 0.36f * uiScale, rgba(0.88f, 0.96f, 1.0f, 0.90f * oa), 1);
+        uiFontMul = 1.0f;
     }
 
     // -------------------------------------------------------------
@@ -6946,11 +7267,11 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             drawText(appName, cx, titleY, 0.92f * uiScale, ccA(rgba(1, 1, 1, 1)), 1);
 
             // Version pill badge
-            float vW = 114.0f * uiScale, vH = 24.0f * uiScale;
+            float vW = 132.0f * uiScale, vH = 24.0f * uiScale;
             float vY = titleY + 12.0f * uiScale;
             drawRoundRect(cx - vW * 0.5f, vY, cx + vW * 0.5f, vY + vH, vH * 0.5f,
                           ccA(mPlusEdition ? rgba(0.28f, 0.82f, 1.0f, 0.24f) : rgba(1.0f, 0.82f, 0.24f, 0.22f)));
-            drawText("v0.8.0 beta", cx, vY + 16.5f * uiScale, 0.29f * uiScale, ccA(cAccent), 1);
+            drawText("v0.8.0 stable", cx, vY + 16.5f * uiScale, 0.29f * uiScale, ccA(cAccent), 1);
 
             drawText("Tap anywhere for stardust, or begin setup to customize your experience.",
                      cx, vY + 52.0f * uiScale, 0.33f * uiScale, ccA(rgba(0.80f, 0.89f, 1.0f, 0.92f)), 1);
@@ -7229,8 +7550,20 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
 
     unsigned int boundTex = 0;
     bool boundAdditive = false;
+    bool boundScissor = false;
+    int boundScX = -1, boundScY = -1, boundScW = -1, boundScH = -1;
+    float boundBR = -1.0f, boundBG = -1.0f, boundBB = -1.0f;
     for (const auto& b : mBatches) {
         if (b.vertCount == 0) continue;
+        if (b.scissor != boundScissor) {
+            if (b.scissor) glEnable(GL_SCISSOR_TEST);
+            else glDisable(GL_SCISSOR_TEST);
+            boundScissor = b.scissor;
+        }
+        if (b.scissor && (b.scX != boundScX || b.scY != boundScY || b.scW != boundScW || b.scH != boundScH)) {
+            glScissor(b.scX, b.scY, b.scW, b.scH);
+            boundScX = b.scX; boundScY = b.scY; boundScW = b.scW; boundScH = b.scH;
+        }
         unsigned int tex = b.tex ? b.tex : mFontTex;
         if (tex != boundTex) {
             glBindTexture(GL_TEXTURE_2D, tex);
@@ -7240,10 +7573,14 @@ void UIOverlay::render(int screenW, int screenH, int vpX, int vpY, int vpW, int 
             glBlendFunc(GL_SRC_ALPHA, b.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
             boundAdditive = b.additive;
         }
-        if (mTevBlackLoc >= 0) {
+        if (mTevBlackLoc >= 0 && (b.br != boundBR || b.bg != boundBG || b.bb != boundBB)) {
             glUniform3f(mTevBlackLoc, b.br, b.bg, b.bb);
+            boundBR = b.br; boundBG = b.bg; boundBB = b.bb;
         }
         glDrawArrays(GL_TRIANGLES, (GLint)b.startVert, (GLsizei)b.vertCount);
+    }
+    if (boundScissor) {
+        glDisable(GL_SCISSOR_TEST);
     }
     if (boundAdditive) {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

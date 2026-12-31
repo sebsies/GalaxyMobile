@@ -256,7 +256,7 @@ def anm_tables(b, o, end, offs_at, kinds):
 
 
 def ank1(b, o, end):
-    n_s, n_r, n_t = s16(b, o + 0x0E), s16(b, o + 0x10), s16(b, o + 0x12)
+    n_s, n_r, n_t = u16(b, o + 0x0E), u16(b, o + 0x10), u16(b, o + 0x12)
     tbl, sc, rot, tr = [u32(b, o + 0x14 + 4 * i) for i in range(4)]
     if tbl:
         sw_range(b, o + tbl, (o + sc) if sc else end, 2)

@@ -2,6 +2,131 @@
 #include "JSystem/J3DGraphAnimator/J3DAnimation.hpp"
 #include "JSystem/JSupport/JSupport.hpp"
 
+#ifndef __MWERKS__
+#include <cstring>
+
+static inline u16 swapU16(u16 v) {
+    return (u16)((v << 8) | (v >> 8));
+}
+
+static inline u32 swapU32(u32 v) {
+    return ((v & 0x000000FFu) << 24) |
+           ((v & 0x0000FF00u) << 8)  |
+           ((v & 0x00FF0000u) >> 8)  |
+           ((v & 0xFF000000u) >> 24);
+}
+
+static inline f32 swapF32(f32 v) {
+    u32 bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    bits = swapU32(bits);
+    f32 out;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
+// Legacy cooker bug fix: j3d.py's ank1() previously read scale/rot/trans entry
+// counts as signed s16 instead of u16. Any BCK animation with >= 32768 entries
+// (such as Bowser's long cutscene animations) overflowed negative, leaving that
+// entire keyframe array big-endian. Detect and byte-swap in-place on load so
+// existing cooked game data works immediately without re-cooking.
+static void fixLegacyBigEndianAnk1(J3DAnmTransformKey* anm, const J3DAnmTransformKeyData* data) {
+    const u8* raw = reinterpret_cast<const u8*>(data);
+    u32 blkSize = data->mHeader.mSize;
+    if (blkSize < 0x24) {
+        return;
+    }
+
+    u16 jointNum = 0, scaleNum = 0, rotNum = 0, transNum = 0;
+    std::memcpy(&jointNum, raw + 0x0C, 2);
+    std::memcpy(&scaleNum, raw + 0x0E, 2);
+    std::memcpy(&rotNum,   raw + 0x10, 2);
+    std::memcpy(&transNum, raw + 0x12, 2);
+
+    if (scaleNum < 0x8000u && rotNum < 0x8000u && transNum < 0x8000u) {
+        return;
+    }
+
+    u32 tableOff = 0, scaleOff = 0, rotOff = 0, transOff = 0;
+    std::memcpy(&tableOff, raw + 0x14, 4);
+    std::memcpy(&scaleOff, raw + 0x18, 4);
+    std::memcpy(&rotOff,   raw + 0x1C, 4);
+    std::memcpy(&transOff, raw + 0x20, 4);
+
+    s32 frameMax = static_cast<s32>(anm->mFrameMax);
+    u32 trackCount = static_cast<u32>(jointNum) * 3u;
+    if (!tableOff || tableOff + trackCount * sizeof(J3DAnmTransformKeyTable) > blkSize) {
+        return;
+    }
+
+    if (rotNum >= 0x8000u && rotOff && rotOff + static_cast<u32>(rotNum) * 2u <= blkSize) {
+        s16* rotData = anm->mRotData;
+        int leValid = 0, beValid = 0, samples = 0;
+        for (u32 t = 0; t < trackCount && samples < 64; ++t) {
+            const J3DAnmKeyTableBase& info = anm->mAnmTable[t].mRotationInfo;
+            if (info.mMaxFrame < 2) {
+                continue;
+            }
+            u32 stride = (info.mType == 0) ? 3u : 4u;
+            u32 endIdx = static_cast<u32>(info.mOffset) + static_cast<u32>(info.mMaxFrame - 1) * stride + 1u;
+            if (endIdx > rotNum) {
+                continue;
+            }
+            for (u32 k = 0; k + 1 < info.mMaxFrame && samples < 64; ++k) {
+                s16 t0 = rotData[info.mOffset + k * stride];
+                s16 t1 = rotData[info.mOffset + (k + 1) * stride];
+                s16 st0 = static_cast<s16>(swapU16(static_cast<u16>(t0)));
+                s16 st1 = static_cast<s16>(swapU16(static_cast<u16>(t1)));
+                if (t0 >= 0 && t0 < t1 && t1 <= frameMax + 1) leValid++;
+                if (st0 >= 0 && st0 < st1 && st1 <= frameMax + 1) beValid++;
+                samples++;
+            }
+        }
+        if (beValid > leValid) {
+            for (u32 i = 0; i < rotNum; ++i) {
+                rotData[i] = static_cast<s16>(swapU16(static_cast<u16>(rotData[i])));
+            }
+        }
+    }
+
+    auto maybeSwapFloatTable = [&](u16 count, u32 off, f32* fData, bool isScale) {
+        if (count < 0x8000u || !off || off + static_cast<u32>(count) * 4u > blkSize) {
+            return;
+        }
+        int leValid = 0, beValid = 0, samples = 0;
+        f32 maxF = static_cast<f32>(frameMax) + 1.0f;
+        for (u32 t = 0; t < trackCount && samples < 64; ++t) {
+            const J3DAnmKeyTableBase& info = isScale ? anm->mAnmTable[t].mScaleInfo : anm->mAnmTable[t].mTranslateInfo;
+            if (info.mMaxFrame < 2) {
+                continue;
+            }
+            u32 stride = (info.mType == 0) ? 3u : 4u;
+            u32 endIdx = static_cast<u32>(info.mOffset) + static_cast<u32>(info.mMaxFrame - 1) * stride + 1u;
+            if (endIdx > count) {
+                continue;
+            }
+            for (u32 k = 0; k + 1 < info.mMaxFrame && samples < 64; ++k) {
+                f32 t0 = fData[info.mOffset + k * stride];
+                f32 t1 = fData[info.mOffset + (k + 1) * stride];
+                f32 st0 = swapF32(t0);
+                f32 st1 = swapF32(t1);
+                if (t0 >= 0.0f && t1 <= maxF && (t1 - t0) >= 0.5f) leValid++;
+                if (st0 >= 0.0f && st1 <= maxF && (st1 - st0) >= 0.5f) beValid++;
+                samples++;
+            }
+        }
+        if (beValid > leValid) {
+            for (u32 i = 0; i < count; ++i) {
+                fData[i] = swapF32(fData[i]);
+            }
+        }
+    };
+
+    maybeSwapFloatTable(scaleNum, scaleOff, anm->mScaleData, true);
+    maybeSwapFloatTable(transNum, transOff, anm->mTransData, false);
+}
+#endif
+
 J3DAnmBase* J3DAnmLoaderDataBase::load(const void* i_data, J3DAnmLoaderDataBaseFlag flag) {
     if (!i_data) {
         return NULL;
@@ -227,9 +352,11 @@ void J3DAnmFullLoader_v15::setAnmVtxColor(J3DAnmVtxColorFull* dst, const J3DAnmV
     void* indexPtr1 = JSUConvertOffsetToPtr< u16 >(data, data->mVtxColorIndexPointerOffsets[1]);
 
     for (s32 i = 0; i < dst->mAnmTableNum[0]; i++)
-        dst->mAnmVtxColorIndexData[0][i].mpData = (void*)((s32)indexPtr0 + (s32)dst->mAnmVtxColorIndexData[0][i].mpData * 2);
+        dst->mAnmVtxColorIndexData[0][i].mpData =
+            indexPtr0 ? (void*)(static_cast< u16* >(indexPtr0) + (u32)(uintptr_t)(void*)dst->mAnmVtxColorIndexData[0][i].mpData) : NULL;
     for (s32 i = 0; i < dst->mAnmTableNum[1]; i++)
-        dst->mAnmVtxColorIndexData[1][i].mpData = (void*)((s32)indexPtr1 + (s32)dst->mAnmVtxColorIndexData[1][i].mpData * 2);
+        dst->mAnmVtxColorIndexData[1][i].mpData =
+            indexPtr1 ? (void*)(static_cast< u16* >(indexPtr1) + (u32)(uintptr_t)(void*)dst->mAnmVtxColorIndexData[1][i].mpData) : NULL;
 
     dst->mColorR = JSUConvertOffsetToPtr< u8 >(data, data->mRValuesOffset);
     dst->mColorG = JSUConvertOffsetToPtr< u8 >(data, data->mGValuesOffset);
@@ -310,6 +437,9 @@ void J3DAnmKeyLoader_v15::setAnmTransform(J3DAnmTransformKey* param_1, const J3D
     param_1->mScaleData = JSUConvertOffsetToPtr< f32 >(param_2, param_2->field_0x18);
     param_1->mRotData = JSUConvertOffsetToPtr< s16 >(param_2, param_2->field_0x1c);
     param_1->mTransData = JSUConvertOffsetToPtr< f32 >(param_2, param_2->field_0x20);
+#ifndef __MWERKS__
+    fixLegacyBigEndianAnk1(param_1, param_2);
+#endif
 }
 
 void J3DAnmKeyLoader_v15::setAnmTextureSRT(J3DAnmTextureSRTKey* param_1, const J3DAnmTextureSRTKeyData* param_2) {
@@ -425,9 +555,11 @@ void J3DAnmKeyLoader_v15::setAnmVtxColor(J3DAnmVtxColorKey* dst, const J3DAnmVtx
     void* indexPtr1 = JSUConvertOffsetToPtr< u16 >(data, data->mVtxColoIndexPointerOffset[1]);
 
     for (s32 i = 0; i < dst->mAnmTableNum[0]; i++)
-        dst->mAnmVtxColorIndexData[0][i].mpData = (void*)((s32)indexPtr0 + (s32)dst->mAnmVtxColorIndexData[0][i].mpData * 2);
+        dst->mAnmVtxColorIndexData[0][i].mpData =
+            indexPtr0 ? (void*)(static_cast< u16* >(indexPtr0) + (u32)(uintptr_t)(void*)dst->mAnmVtxColorIndexData[0][i].mpData) : NULL;
     for (s32 i = 0; i < dst->mAnmTableNum[1]; i++)
-        dst->mAnmVtxColorIndexData[1][i].mpData = (void*)((s32)indexPtr1 + (s32)dst->mAnmVtxColorIndexData[1][i].mpData * 2);
+        dst->mAnmVtxColorIndexData[1][i].mpData =
+            indexPtr1 ? (void*)(static_cast< u16* >(indexPtr1) + (u32)(uintptr_t)(void*)dst->mAnmVtxColorIndexData[1][i].mpData) : NULL;
 
     dst->mColorR = JSUConvertOffsetToPtr< s16 >(data, data->mRValOffset);
     dst->mColorG = JSUConvertOffsetToPtr< s16 >(data, data->mGValOffset);

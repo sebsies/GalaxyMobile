@@ -51,6 +51,10 @@
 #include "Game/Camera/CameraParamChunkID.hpp"
 #endif
 #include "Game/System/StarPointerOnOffController.hpp"
+#ifdef TARGET_PC
+extern "C" void port_game_set_prologue_active(int active);
+extern "C" void port_game_set_storybook_state(int active, int waitingForTap, float normX, float normY);
+#endif
 #include "Game/Camera/CameraPoseParam.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
@@ -102,6 +106,9 @@ GameScene::~GameScene() {
     NPCFunction::deleteNPCData();
     MR::onStarPointerSceneOut();
 #ifdef TARGET_PC
+    port_game_set_prologue_active(0);
+    port_game_set_storybook_state(0, 0, 0.773f, 0.50f);
+    port_game_update_hud_info(0, 1, 0, 0, 0, 0, "");
     if (port_is_plus_edition()) {
         RemotePlayerActor::tryDestroy();
     }
@@ -109,6 +116,11 @@ GameScene::~GameScene() {
 }
 
 void GameScene::init() {
+#ifdef TARGET_PC
+    port_game_set_prologue_active(0);
+    port_game_set_storybook_state(0, 0, 0.773f, 0.50f);
+    port_game_update_hud_info(0, 1, 0, 0, 0, 0, "");
+#endif
     SceneFunction::createHioBasicNode(this);
     SceneFunction::startStageFileLoad();
     MR::requestChangeArchivePlayer(MR::isPlayerLuigi() == false);
@@ -227,11 +239,19 @@ void GameScene::update() {
 #ifdef TARGET_PC
     {
         bool isFileSel = MR::isStageFileSelect();
+        bool isChanging = SingletonHolder< GameSystem >::get()->mSceneController->isChangingScene();
+        bool isMovie = isPlayMovie();
+        bool isInit = !MR::isScenarioDecided();
+        s32 ptrMode = MR::getStarPointerModeForPort();
+        bool inPlayableGame = !isFileSel && !isChanging && !isMovie && !isInit &&
+                              MR::isExistMario() && ptrMode >= 0 &&
+                              ptrMode != StarPointerMode_Logo &&
+                              ptrMode != StarPointerMode_PictureBook;
         bool isAstro = MR::isStageAstroLocation() && !MR::isEqualStageName("HeavensDoorGalaxy");
         bool invalidBackAstro = !MR::isOnGameEventFlagUseAstroDome() || isAstro;
         const char* curStage = MR::getCurrentStageName();
         port_game_update_hud_info(
-            isFileSel ? 0 : 1,
+            inPlayableGame ? 1 : 0,
             invalidBackAstro ? 1 : 0,
             isFileSel ? 0 : MR::getPowerStarNum(),
             isFileSel ? 0 : MR::getCoinNum(),

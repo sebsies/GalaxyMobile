@@ -835,6 +835,9 @@ GLuint Renderer::Impl::sampler(u32 mode0, u32 mode1, u32 levels) {
     if (mips) {
         float minLod = (mode1 & 0xFF) / 16.0f;
         float maxLod = ((mode1 >> 8) & 0xFF) / 16.0f;
+        if (maxLod < minLod) {
+            maxLod = minLod;
+        }
         if (minLod > 0.0f) {
             glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, minLod);
         }
@@ -1863,6 +1866,7 @@ void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr
     int sy1 = src.height - (int)lroundf(y * fy), sy0 = src.height - (int)lroundf((y + h) * fy);
 
     if (toXfb) {
+#ifndef TARGET_MOBILE
         if (!vr) {
             int dw = sx1 - sx0, dh = sy1 - sy0;
             CopyTex& xfb = copyTex(kXfbCopyKey, dw, dh);
@@ -1874,6 +1878,7 @@ void Renderer::Impl::doCopy(const Item& it, EfbTarget& src, Renderer& r, bool vr
             r.mXfbWidth = dw;
             r.mXfbHeight = dh;
         }
+#endif
     } else {
         bool half = (ctrl >> 9) & 1;
         int dw = sx1 - sx0, dh = sy1 - sy0;
@@ -2088,6 +2093,9 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
     EfbTarget* cur = &efb;
     glBindFramebuffer(GL_FRAMEBUFFER, cur->fbo);
     GLuint lastProgram = ~0u, lastVao = ~0u;
+    u32 lastOrdinal = ~0u;
+    u32 lastFirstWord = ~0u;
+    GLsizei lastStride = -1;
     GLint ordinalLoc = -1;
     // GL state the batches so far left: only changes go to the driver (a
     // frame has thousands of batches, most with the state of the one
@@ -2286,6 +2294,9 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
                 gs.forget();
                 lastVao = ~0u;
                 lastProgram = ~0u;
+                lastOrdinal = ~0u;
+                lastFirstWord = ~0u;
+                lastStride = -1;
                 snapshotTaken = true;
                 continue;
             }
@@ -2318,6 +2329,9 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
             glBindFramebuffer(GL_FRAMEBUFFER, cur->fbo);
             lastProgram = ~0u;
             lastVao = ~0u;
+            lastOrdinal = ~0u;
+            lastFirstWord = ~0u;
+            lastStride = -1;
             gs.invalidateCopy();
             continue;
         }
@@ -2409,12 +2423,18 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
         if (prog != lastProgram) {
             glUseProgram(prog);
             lastProgram = prog;
+            lastOrdinal = ~0u;
             ordinalLoc = cutawayProg ? firstOrdinalLoc(prog) : it.ordinalLoc;
         }
-        glUniform1ui(ordinalLoc, it.firstOrdinal);
-        for (int u = 0; u < 8; u++) {
+        if (it.firstOrdinal != lastOrdinal) {
+            glUniform1ui(ordinalLoc, it.firstOrdinal);
+            lastOrdinal = it.firstOrdinal;
+        }
+        for (u32 mask = it.texMask; mask; ) {
+            int u = __builtin_ctz(mask);
+            mask &= mask - 1u;
             u32 tr = it.tex[u];
-            if (!(it.texMask & (1u << u)) || tr == ~0u) {
+            if (tr == ~0u) {
                 continue;
             }
             if (tr & 0x80000000u) {
@@ -2430,8 +2450,15 @@ void Renderer::Impl::execute(EfbTarget& efb, const EyeView* eye, EfbTarget* hud,
             glBindVertexArray(v);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
             lastVao = v;
+            lastFirstWord = ~0u;
+            lastStride = -1;
         }
-        glBindVertexBuffer(0, vbo, (GLintptr)it.firstWord * 4, (GLsizei)(vtxWords(it.flags) * 4));
+        GLsizei stride = (GLsizei)(vtxWords(it.flags) * 4);
+        if (it.firstWord != lastFirstWord || stride != lastStride) {
+            glBindVertexBuffer(0, vbo, (GLintptr)it.firstWord * 4, stride);
+            lastFirstWord = it.firstWord;
+            lastStride = stride;
+        }
         glDrawElements(it.prim, (GLsizei)it.idxCount, GL_UNSIGNED_INT, (const void*)((uintptr_t)it.idxOffset * 4));
     }
     glBindVertexArray(0);

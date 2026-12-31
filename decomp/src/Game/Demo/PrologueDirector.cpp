@@ -18,6 +18,9 @@
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#ifdef TARGET_PC
+extern "C" void port_game_set_prologue_active(int active);
+#endif
 
 void PrologueDirector_FORCE_MATCH_SDATA2() {
     1.0f;
@@ -89,6 +92,9 @@ void PrologueDirector::appear() {
     setNerve(GET_NERVE_ANON(PrologueDirectorNrvWait));
     MR::forceCloseWipeFade();
     MR::forceOffImageEffect();
+#ifdef TARGET_PC
+    port_game_set_prologue_active(1);
+#endif
 
     if (_D0) {
         MR::offSwitchA(this);
@@ -97,6 +103,9 @@ void PrologueDirector::appear() {
 
 void PrologueDirector::kill() {
     LiveActor::kill();
+#ifdef TARGET_PC
+    port_game_set_prologue_active(0);
+#endif
 
     if (_D0) {
         MR::onSwitchA(this);

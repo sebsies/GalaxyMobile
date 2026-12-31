@@ -90,6 +90,7 @@ struct Settings {
     float btnPlusOffsetX = 0.0f;
     float btnPlusOffsetY = 0.0f;
     float hudSpread = 1.0f; // 0.65 (closer to center) .. 1.35 (farther to edges)
+    float fontScale = 1.0f; // 0.75 (smaller) .. 1.35 (bigger) for Settings/Setup UI text
     bool showDpad = true;
     bool dpadOnRight = false;
     float dpadOffsetX = 0.0f;
@@ -404,6 +405,7 @@ private:
     bool mSkipTouchHeld = false;
     int64_t mSbTapDownNs = 0;
     float mSkipUiAlpha = 0.0f;
+    float mSkipBlackFade = 0.0f;
     float mSkipPopScale = 0.0f;
     float mSkipStarPop[3] = { 0.0f, 0.0f, 0.0f };
     float mSkipCompletePop = 0.0f;
@@ -423,6 +425,7 @@ private:
     size_t mVboCaps[kNumVbos] = {};
     int mVboIdx = 0;
     unsigned int mFontTex = 0;
+    unsigned int mAuthorAvatarTex = 0;
     int mAtlasW = 0;
     int mAtlasH = 0;
 
@@ -431,6 +434,8 @@ private:
         unsigned int tex = 0;
         float br = 0.0f, bg = 0.0f, bb = 0.0f;
         bool additive = false;
+        bool scissor = false;
+        int scX = 0, scY = 0, scW = 0, scH = 0;
         size_t startVert = 0;
         size_t vertCount = 0;
     };
@@ -438,6 +443,8 @@ private:
     unsigned int mCurBatchTex = 0;
     float mCurTevBR = 0.0f, mCurTevBG = 0.0f, mCurTevBB = 0.0f;
     bool mCurAdditive = false;
+    bool mCurScissor = false;
+    int mCurScX = 0, mCurScY = 0, mCurScW = 0, mCurScH = 0;
 
     // Reusable UI vertex staging & cached system probes
     std::vector<UIVertex> mVerts;
